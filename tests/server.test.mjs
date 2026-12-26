@@ -603,3 +603,17 @@ test('Lage nachschlagen auf dem Server: beim Abruf, einmal je Ort, bei Störung 
     await Promise.all(jobs);
   } finally { globalThis.fetch = real; }
 });
+
+test('Karte: Symbol nach Name, sonst nach Art; Ausschnitt dort, wo die meisten Orte liegen', async () => {
+  const { pinLook, hotspot } = await import('../public/js/map.js');
+  const { CATS } = await import('../public/js/themes.js');
+  assert.deepEqual(pinLook({ title: 'Canteen Alfama', cat: 'Sehen' }), { icon: 'essen', ...CATS.Essen });
+  assert.equal(pinLook({ title: 'Hotel Beispiel', cat: 'Sehen' }).icon, 'bett');
+  assert.equal(pinLook({ title: 'Mercado Market', cat: 'Essen' }).icon, 'essen');
+  assert.equal(pinLook({ title: 'Flea Market', cat: 'Sehen' }).icon, 'tasche');
+  assert.equal(pinLook({ title: 'Torre de Belém', cat: 'Sehen' }).icon, 'kamera');
+  assert.equal(pinLook({ title: 'Irgendwas', cat: 'gibt es nicht' }).icon, 'kamera');
+  const h = hotspot([{ lat: 38.71, lng: -9.14 }, { lat: 38.712, lng: -9.138 }, { lat: 38.711, lng: -9.142 }, { lat: 38.9, lng: -9.4 }]);
+  assert.ok(Math.abs(h.lat - 38.711) < 0.001);
+  assert.equal(hotspot([]), null);
+});

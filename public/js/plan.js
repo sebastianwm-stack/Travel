@@ -6,7 +6,7 @@ import { S, frame, trip, stopsOf, pool, defaultDay, heartsOf, commentsOf, place,
 import { api } from './api.js';
 import { dayChips, stopCard, sticker, avatars, empty, register, routeUrl, areaOf, photo } from './components.js';
 import { thread, mountThread, openPlace, keepOpen } from './sheets.js';
-import { loadMapLib, baseMap, addPin, addRoute, addHome, hasCoords } from './map.js';
+import { loadMapLib, baseMap, addPin, addRoute, addHome, hasCoords, declutter, hotspot, NEAR } from './map.js';
 import { routerFor } from './transit/index.js';
 import { daySlots } from './frame.js';
 import { mountDrag } from './drag.js';
@@ -51,6 +51,7 @@ export function viewPlan() {
     ${head}
     <div id="map" role="application" aria-label="Karte des Tages"></div>
     <div class="carousel-wrap">
+      <button class="map-all" type="button" data-map-all hidden>Alle Orte</button>
       ${tools}
       <div class="carousel" data-carousel>
         ${stops.map(miniCard).join('')}
@@ -246,7 +247,9 @@ export async function mountPlan(root) {
   const stops = all.filter(hasCoords);
   const markers = new Map();
   // Ideen ohne Tag blass im Hintergrund, damit man sieht, was in der Nähe liegt
-  for (const p of pool().filter(hasCoords)) addPin(ml, map, p, '', { faint: true, onClick: () => openPlace(p.id) });
+  // Lieblinge zuerst, die behalten bei Gedränge ihr Symbol
+  const ideas = pool().filter(hasCoords).sort((a, b) => heartsOf(b.id).length - heartsOf(a.id).length);
+  const ideaPins = ideas.map((p) => ({ p, m: addPin(ml, map, p, '', { faint: true, onClick: () => openPlace(p.id) }) }));
   stops.forEach((p) => {
     const i = all.indexOf(p);
     markers.set(i, { m: addPin(ml, map, p, String(i + 1), { onClick: () => scrollToCard(i) }), p });
@@ -256,12 +259,35 @@ export async function mountPlan(root) {
   // Route: morgens von der Unterkunft los, abends dorthin zurück
   const path = hotel && stops.length ? [hotel, ...stops, hotel] : stops;
   if (path.length > 1) addRoute(map, path);
-  const fitTo = stops.length ? (hotel ? [...stops, hotel] : stops) : hotel ? [hotel, ...pool().filter(hasCoords)] : pool().filter(hasCoords);
   const bottomPad = root.querySelector('.carousel-wrap')?.offsetHeight || 200;
-  if (fitTo.length) {
+  const padding = { top: 170, bottom: bottomPad + 30, left: 50, right: 50 };
+  const fit = (list, opt = {}) => {
     const b = new ml.LngLatBounds();
-    fitTo.forEach((p) => b.extend([p.lng, p.lat]));
-    map.fitBounds(b, { padding: { top: 170, bottom: bottomPad + 30, left: 50, right: 50 }, maxZoom: 12.8, duration: 0 });
+    list.forEach((p) => b.extend([p.lng, p.lat]));
+    map.fitBounds(b, { padding, maxZoom: 15, duration: 0, ...opt });
+  };
+  // Tag geplant: genau der Tag. Sonst dorthin, wo die meisten Ideen liegen; ein Ausreißer am Stadtrand macht nicht alles klein.
+  const everything = [...stops, ...ideas, ...(hotel ? [hotel] : [])];
+  const start = (opt) => {
+    if (stops.length) { fit(hotel ? [...stops, hotel] : stops, opt); return; }
+    const c = map.cameraForBounds(everything.reduce((b, p) => b.extend([p.lng, p.lat]), new ml.LngLatBounds()), { padding, maxZoom: 15 });
+    if (c && c.zoom >= NEAR) { fit(everything, opt); return; }
+    const h = hotspot(ideas) || hotel;
+    map.easeTo({ center: [h.lng, h.lat], zoom: NEAR + 0.6, offset: [0, (padding.top - padding.bottom) / 2], duration: 0, ...opt });
+  };
+  if (everything.length) start();
+  declutter(map, ideaPins, [...stops, ...(hotel ? [hotel] : [])].map((p) => [p.lng, p.lat]));
+  // Umschalten zwischen nah dran und allem, nur wenn es einen Unterschied macht
+  const all0 = root.querySelector('[data-map-all]');
+  const inView = (p) => { const q = map.project([p.lng, p.lat]); return q.x > 0 && q.x < el.clientWidth && q.y > 0 && q.y < el.clientHeight; };
+  if (all0 && everything.some((p) => !inView(p))) {
+    let wide = false;
+    all0.hidden = false;
+    all0.addEventListener('click', () => {
+      wide = !wide;
+      if (wide) fit(everything, { duration: 500 }); else start({ duration: 500 });
+      all0.textContent = wide ? 'Näher ran' : 'Alle Orte';
+    });
   }
 
   // Karte folgt der Karte im Karussell

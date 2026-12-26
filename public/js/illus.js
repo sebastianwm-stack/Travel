@@ -36,6 +36,7 @@ const RULES = [
 ];
 const BY_CAT = { Essen: 'plate', Café: 'coffee', Sehen: 'skyline', Shopping: 'bag', Kultur: 'ticket', Natur: 'tree', Nachts: 'cocktail', Weihnachten: 'xmas' };
 
+export const ruleFor = (title) => RULES.find(([, re]) => re.test(title))?.[0];
 export function illusFor(p) {
   const text = `${p.title} ${p.note || ''}`;
   const hit = RULES.find(([, re]) => re.test(p.title)) || RULES.find(([, re]) => re.test(text));

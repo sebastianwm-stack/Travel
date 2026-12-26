@@ -325,6 +325,8 @@ details.edit .form { margin-top: 10px; }
 .plan-tools .btn { flex: none; box-shadow: 0 2px 8px rgba(0,0,0,.08); }
 .page .plan-tools { padding: 0; }
 .carousel-wrap { position: absolute; z-index: 10; left: 0; right: 0; bottom: 10px; }
+.map-all { display: block; margin: 0 16px 10px auto; min-height: 40px; padding: 0 14px; border-radius: 20px; background: #fff; color: var(--ink); font-weight: 800; font-size: 14px; box-shadow: 0 2px 8px rgba(0,0,0,.2); }
+.map-all[hidden] { display: none; }
 .carousel { display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory; padding: 0 16px 6px; scrollbar-width: none; }
 .carousel::-webkit-scrollbar { display: none; }
 .mini { flex: none; width: min(78vw, 320px); scroll-snap-align: center; background: var(--card); border: 2px solid var(--card); border-radius: 20px; padding: 12px 14px; box-shadow: 0 6px 20px rgba(0,0,0,.14); cursor: pointer; display: grid; gap: 4px; align-content: start; }
@@ -341,12 +343,22 @@ details.edit .form { margin-top: 10px; }
 .mini.add { background: var(--bg); border: 2px dashed var(--line2); box-shadow: none; cursor: default; gap: 8px; }
 .mini.add b { font-size: 18px; }
 .pin { background: none; border: 0; padding: 0; cursor: pointer; }
-/* Tropfen-Pins wie auf einem Stadtplan; Ideen ohne Tag als kleine Punkte */
-.pin .drop { display: block; width: 34px; height: 34px; background: var(--c); border-radius: 50% 50% 50% 0; transform: rotate(-45deg); box-shadow: -2px 3px 4px rgba(40, 30, 20, .28); border: 2.5px solid #fff; transition: transform .2s cubic-bezier(.3,1.6,.5,1); transform-origin: 50% 50%; margin-bottom: 4px; }
-.pin .drop b { display: grid; place-items: center; width: 100%; height: 100%; transform: rotate(45deg); color: var(--t); font: 800 14px/1 Brico, system-ui; }
+/* Geplante Stopps: Tropfen mit Symbol und Nummer. Ideen: runde Pins mit Symbol, bei Gedränge nur Punkte */
+.pin:not(.faint) { z-index: 3; }
+.pin .drop { display: block; width: 40px; height: 40px; background: var(--c); border-radius: 50% 50% 50% 0; transform: rotate(-45deg); box-shadow: -2px 3px 4px rgba(40, 30, 20, .28); border: 2.5px solid #fff; transition: transform .2s cubic-bezier(.3,1.6,.5,1); transform-origin: 50% 50%; margin-bottom: 6px; }
+.pin .drop b { display: grid; place-items: center; width: 100%; height: 100%; transform: rotate(45deg); color: var(--t); }
+.pin .drop svg { width: 21px; height: 21px; }
+.pin i { position: absolute; top: -7px; right: -7px; min-width: 20px; height: 20px; padding: 0 4px; border-radius: 10px; background: var(--ink); color: #fff; border: 2px solid #fff; display: grid; place-items: center; font: 800 11px/1 Brico, system-ui; }
 .pin.active { z-index: 5; }
-.pin.active .drop { transform: rotate(-45deg) scale(1.3); }
-.pin.faint span { display: block; width: 12px; height: 12px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); }
+.pin.active .drop { transform: rotate(-45deg) scale(1.25); }
+.pin.faint { z-index: 2; }
+.pin .dot { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--c); color: var(--t); border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+.pin .dot svg { width: 16px; height: 16px; }
+.pin.small { z-index: 1; }
+.pin.small .dot { width: 13px; height: 13px; }
+.pin.small .dot svg { display: none; }
+.pin-n { display: none; position: absolute; top: 31px; left: 50%; transform: translateX(-50%); width: max-content; max-width: 130px; font: 700 12px/1.15 Brico, system-ui; color: var(--ink); text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 4px #fff, 0 0 4px #fff; text-align: center; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.pin.named .pin-n { display: -webkit-box; }
 .maplibregl-ctrl-attrib { font-size: 10px; }
 .maplibregl-map { font-family: Brico, system-ui; }
 
