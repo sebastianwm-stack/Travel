@@ -10,4 +10,5 @@
 - Die App soll Spaß machen: Stories, Swipen, Karte. Keine Aufgaben- oder Packlisten wieder einbauen (ausdrücklicher Wunsch).
 - Bilder für Orte sucht der Browser (`public/js/images.js`, Wikipedia und Commons), weil Wikimedia gemeinsam genutzte Server-Adressen drosselt. Karte: MapLibre mit Vektorkacheln von OpenFreeMap, Stil in `public/js/mapstyle.js` (CARTO verlangt inzwischen einen Schlüssel).
 - Lage von Orten: Beim Tippen sucht der Browser über Photon (`public/js/search.js`), auf Knopfdruck der Server über `/api/search` (Photon ist vom iPhone und von Cloudflare aus nicht erreichbar). Orte ohne Koordinaten schlägt der Server beim Abruf der Reise über Nominatim nach (`server/geo.js`, Regeln für sichere Treffer in `public/js/geo.js`). Nominatim nie für die Suche beim Tippen verwenden, höchstens 1 Anfrage pro Sekunde, Antworten zwischenspeichern: https://operations.osmfoundation.org/policies/nominatim/
+- Google Places kostet ab einem monatlichen Kontingent Geld: jeder Abruf geht über `spend()` in `server/google.js` (Zähler in `meta`), neue Abrufe dort ebenfalls anmelden.
 - Secret `VAPID_PRIVATE_JWK` liegt beim Worker, nicht im Repo.

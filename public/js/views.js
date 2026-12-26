@@ -210,14 +210,13 @@ function googleBlock() {
       <div class="row-btns">${open ? `<button class="btn" data-act="googleFill">${ICON.refresh}Weiter suchen</button>` : ''}<button class="btn ghost" data-act="googleOff">Schlüssel entfernen</button></div></section>`;
   }
   return `<section class="block"><div class="block-h"><h2>Fotos und Öffnungszeiten</h2></div>
-    <p class="hint">Mit einem Google-Schlüssel bekommt jeder Ort sein Foto, Bewertung, Öffnungszeiten und Website, und die Suche beim Hinzufügen funktioniert wie in Google Maps. Für eure Orte bleibt das im kostenlosen Kontingent.</p>
+    <p class="hint">Mit einem Google-Schlüssel bekommt jeder Ort sein Foto, Bewertung, Öffnungszeiten und Website, und die Suche beim Hinzufügen funktioniert wie in Google Maps. Bevor Googles kostenloses Kontingent im Monat aufgebraucht ist, hört Reisebande von selbst auf und nimmt eure eigenen Bilder.</p>
     <details class="edit"><summary>${ICON.plus} So geht's (ca. 5 Minuten)</summary>
       <ol class="steps">
         <li><span><a href="${GC}/projectcreate" target="_blank" rel="noopener">Projekt anlegen</a>, Name zum Beispiel "Reisebande".</span></li>
         <li><span><a href="${GC}/billing" target="_blank" rel="noopener">Abrechnung</a> mit dem Projekt verknüpfen. Google will eine Kreditkarte, auch wenn nichts anfällt.</span></li>
         <li><span><a href="${GC}/apis/library/places.googleapis.com" target="_blank" rel="noopener">Places API (New)</a> aktivieren.</span></li>
         <li><span><a href="${GC}/apis/credentials" target="_blank" rel="noopener">Anmeldedaten</a>: Anmeldedaten erstellen, API-Schlüssel. Danach beim Schlüssel unter API-Einschränkungen nur "Places API (New)" erlauben.</span></li>
-        <li><span>Sicherheitsnetz: bei den <a href="${GC}/apis/api/places.googleapis.com/quotas" target="_blank" rel="noopener">Kontingenten</a> die Anfragen pro Tag auf etwa 300 begrenzen.</span></li>
         <li><span>Den Schlüssel (beginnt mit AIza) hier einfügen. Er bleibt auf dem Server, die Handys sehen ihn nie.</span></li>
       </ol>
       <form class="form" data-gkey><label>Google-API-Schlüssel<input name="gkey" autocomplete="off" spellcheck="false" placeholder="AIza…" required></label><button class="btn primary">Verbinden</button></form>
@@ -435,7 +434,7 @@ register({
       window.dispatchEvent(new Event('rb:render'));
     } catch (err) { toast(err.message || 'Speichern hat nicht geklappt.', 4000); el.disabled = false; prog.hidden = true; }
   },
-  googleOff: async () => { if (!confirm('Google-Schlüssel entfernen? Fotos und Öffnungszeiten verschwinden dann.')) return; try { await mutate('/trip', { method: 'PATCH', body: { gkey: '' } }); } catch (err) { toast(err.message); } },
+  googleOff: async () => { if (!confirm('Google-Schlüssel entfernen? Fotos, Bewertungen und Öffnungszeiten von Google verschwinden dann, eure eigenen Bilder bleiben.')) return; try { await mutate('/trip', { method: 'PATCH', body: { gkey: '' } }); } catch (err) { toast(err.message); } },
   delItem: async (el) => { if (!confirm('Eintrag entfernen?')) return; try { await mutate(`/items/${el.dataset.id}`, { method: 'DELETE' }); } catch (err) { toast(err.message); } },
   pushOn: async () => { try { await enablePush(); window.dispatchEvent(new Event('rb:render')); toast('Benachrichtigungen sind an'); } catch (e) { toast(e.message, 5000); } },
   pushOff: async () => { await disablePush(); window.dispatchEvent(new Event('rb:render')); },

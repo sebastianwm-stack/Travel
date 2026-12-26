@@ -46,12 +46,14 @@ export const areaOf = (p) => (p.area && p.area.trim().toLowerCase() !== p.title.
 
 // Bild eines Ortes: Foto (https-Link oder eigenes Foto file:<id>) über einer Illustration.
 // Fehlt das Foto oder lädt es nicht, bleibt die Illustration sichtbar.
+export const ownCredit = (p) => (!p.image || !p.imageCredit?.t ? '' : p.imageCredit.l ? `<a href="${esc(p.imageCredit.l)}" target="_blank" rel="noopener">Foto: ${esc(p.imageCredit.t)}</a>` : `Foto: ${esc(p.imageCredit.t)}`);
 export function photo(p, cls = '') {
   const alt = esc(p.title);
   const c = CATS[p.cat] || CATS.Sehen;
   const art = `<span class="illus" style="--bgc:${c.bg}" role="img" aria-label="${alt}">${illusFor(p)}</span>`;
   let img = '';
-  if (p.g?.photo) img = `<img class="ph" src="/api/gphoto/${esc(p.id)}?v=${esc(p.g.v || '')}" alt="${alt}" loading="lazy" decoding="async">`;
+  // lädt das Google-Foto nicht (z. B. Tageslimit erreicht), kommt das eigene Bild
+  if (p.g?.photo) img = `<img class="ph" src="/api/gphoto/${esc(p.id)}?v=${esc(p.g.v || '')}"${p.image ? ` data-own="${esc(p.image)}" data-own-credit="${esc(ownCredit(p))}"` : ''} alt="${alt}" loading="lazy" decoding="async">`;
   else if (p.image?.startsWith('file:')) img = `<img class="ph" data-file-img="${esc(p.image.slice(5))}" alt="${alt}">`;
   else if (p.image) img = `<img class="ph" src="${esc(p.image)}" alt="${alt}" loading="lazy" decoding="async" referrerpolicy="no-referrer">`;
   return `<span class="phw ${cls}">${art}${img}</span>`;
@@ -60,8 +62,16 @@ export function resolveImages(root) {
   root.querySelectorAll('img[data-file-img]').forEach(async (img) => {
     try { img.src = await fileUrl(img.dataset.fileImg); } catch { img.remove(); }
   });
-  // Foto lädt nicht: entfernen, dann ist die Illustration darunter zu sehen
-  root.querySelectorAll('img.ph').forEach((img) => img.addEventListener('error', () => img.remove(), { once: true }));
+  // Foto lädt nicht: eigenes Bild nehmen, sonst entfernen, dann ist die Illustration darunter zu sehen
+  root.querySelectorAll('img.ph').forEach((img) => img.addEventListener('error', async () => {
+    const own = img.dataset.own;
+    if (!own) { img.remove(); return; }
+    delete img.dataset.own;
+    const cap = img.closest('figure')?.querySelector('figcaption');
+    if (cap) { if (img.dataset.ownCredit) cap.innerHTML = img.dataset.ownCredit; else cap.remove(); }
+    img.referrerPolicy = 'no-referrer';
+    try { img.src = own.startsWith('file:') ? await fileUrl(own.slice(5)) : own; } catch { img.remove(); }
+  }));
 }
 
 export function mapsUrl(p) {

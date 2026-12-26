@@ -11,6 +11,17 @@ const SEARCH = 'places.id,places.displayName,places.formattedAddress,places.loca
 export const googleKey = (env, trip) => env.GOOGLE_PLACES_KEY || trip?.gkey || null;
 export const validKeyFormat = (k) => typeof k === 'string' && /^AIza[0-9A-Za-z_-]{30,40}$/.test(k.trim());
 
+// Kostenbremse: Google rechnet je Abrufart und Monat ein kostenloses Kontingent (Suche 5000, Suche mit Bewertung und
+// Öffnungszeiten 1000, Ortsdetails 1000, Fotos 1000; developers.google.com/maps/billing-and-pricing/pricing). Knapp
+// davor hören wir bis zum nächsten Monat auf. Die App nimmt dann eigene Bilder und die freie Suche.
+// Gezählt wird für alle Reisen zusammen in meta (google:2026-12:fotos). Googles Monat läuft nach Pazifikzeit.
+export const LIMITS = { suche: 4500, abgleich: 900, details: 900, fotos: 900 };
+export const googleMonth = (now = Date.now()) => new Date(now).toLocaleDateString('sv-SE', { timeZone: 'America/Los_Angeles' }).slice(0, 7);
+async function spend(env, kind) {
+  const row = await env.DB.prepare("INSERT INTO meta (k, v) VALUES (?, '1') ON CONFLICT(k) DO UPDATE SET v = CAST(meta.v AS INTEGER) + 1 WHERE CAST(meta.v AS INTEGER) < ? RETURNING v").bind(`google:${googleMonth()}:${kind}`, LIMITS[kind]).first();
+  if (!row) { const e = new Error('Das kostenlose Google-Kontingent für diesen Monat ist aufgebraucht.'); e.status = 429; throw e; }
+}
+
 async function call(key, path, { body, fields, method = body ? 'POST' : 'GET' } = {}) {
   const r = await fetch(`${API}/${path}`, {
     method,
@@ -46,7 +57,8 @@ const catOf = (types = [], primary = '') => {
 };
 
 // Suche beim Hinzufügen, wie in Google Maps
-export async function searchGoogle(key, q, near) {
+export async function searchGoogle(env, key, q, near) {
+  await spend(env, 'suche');
   const j = await call(key, 'places:searchText', {
     fields: SEARCH,
     body: { textQuery: q, languageCode: 'de', maxResultCount: 8, ...(near ? { locationBias: { circle: { center: { latitude: near.lat, longitude: near.lng }, radius: 30000 } } } : {}) },
@@ -71,7 +83,8 @@ export function ginfoOf(g) {
 }
 
 // Den passenden Google-Ort zu einem unserer Orte finden
-export async function matchPlace(key, p, dest = '') {
+export async function matchPlace(env, key, p, dest = '') {
+  await spend(env, p.gplace ? 'details' : 'abgleich');
   if (p.gplace) return call(key, `places/${p.gplace}?languageCode=de`, { fields: DETAIL });
   const hasPos = Number.isFinite(p.lat) && Number.isFinite(p.lng) && !p.approx;
   const j = await call(key, 'places:searchText', {
@@ -98,7 +111,7 @@ export async function fillPlaces(env, trip, { limit = 10, ids = null } = {}) {
   for (let i = 0; i < results.length; i += 4) {
     await Promise.all(results.slice(i, i + 4).map(async (p) => {
       try {
-        const g = await matchPlace(key, p, trip.dest);
+        const g = await matchPlace(env, key, p, trip.dest);
         await env.DB.prepare('UPDATE places SET gplace = ?, ginfo = ?, gtried = 1 WHERE id = ?').bind(g?.id || null, g ? JSON.stringify(ginfoOf(g)) : null, p.id).run();
         done++;
       } catch (e) {
@@ -107,7 +120,7 @@ export async function fillPlaces(env, trip, { limit = 10, ids = null } = {}) {
         if (![400, 401, 403, 429].includes(e.status)) await env.DB.prepare('UPDATE places SET gtried = 1 WHERE id = ?').bind(p.id).run();
       }
     }));
-    if (error && /API key|PERMISSION|quota|exhausted/i.test(error)) break;
+    if (error && /API key|PERMISSION|quota|Kontingent|exhausted/i.test(error)) break;
   }
   const left = (await env.DB.prepare('SELECT COUNT(*) AS n FROM places WHERE trip_id = ? AND deleted = 0 AND gtried = 0').bind(trip.id).first()).n;
   return { done, left, error };
@@ -123,24 +136,29 @@ export async function photoResponse(env, ctx, row) {
   const ck = new Request(`https://reisebande.pages.dev/__gphoto/${row.id}/${encodeURIComponent(info.photo.slice(-24))}`);
   const hit = cache && (await cache.match(ck));
   if (hit) return hit;
+  const none = () => new Response('', { status: 404, headers: { 'cache-control': 'public, max-age=3600' } });
+  try { await spend(env, 'fotos'); } catch { return none(); }
   let r = await fetch(`${API}/${info.photo}/media?maxWidthPx=900&key=${encodeURIComponent(key)}`);
   if (!r.ok && row.gplace && [400, 404].includes(r.status)) {
     // Fotonamen laufen ab: frisch holen und nochmal
     try {
+      await spend(env, 'details');
       const g = await call(key, `places/${row.gplace}?languageCode=de`, { fields: DETAIL });
       const fresh = ginfoOf(g);
       await env.DB.prepare('UPDATE places SET ginfo = ? WHERE id = ?').bind(JSON.stringify(fresh), row.id).run();
+      if (fresh.photo) await spend(env, 'fotos');
       if (fresh.photo) r = await fetch(`${API}/${fresh.photo}/media?maxWidthPx=900&key=${encodeURIComponent(key)}`);
     } catch { /* bleibt beim Fehler */ }
   }
-  if (!r.ok) return new Response('', { status: 404, headers: { 'cache-control': 'public, max-age=3600' } });
+  if (!r.ok) return none();
   const out = new Response(r.body, { headers: { 'content-type': r.headers.get('content-type') || 'image/jpeg', 'cache-control': 'public, max-age=604800' } });
   if (cache) ctx?.waitUntil?.(cache.put(ck, out.clone()));
   return out;
 }
 
 // Googles Kurzbeschreibung und ein paar Bewertungen als Grundlage für die Kurzinfo (nicht gespeichert)
-export async function googleNotes(key, gplace) {
+export async function googleNotes(env, key, gplace) {
+  await spend(env, 'details');
   const g = await call(key, `places/${gplace}?languageCode=de`, { fields: 'editorialSummary,reviews' });
   const out = [];
   if (g.editorialSummary?.text) out.push(`Google-Beschreibung: ${g.editorialSummary.text}`);

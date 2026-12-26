@@ -394,6 +394,31 @@ test('Google Places: Schlüssel prüfen, Orte zuordnen, Foto ausliefern, Schlüs
     assert.equal(ph.status, 200);
     assert.equal(ph.headers.get('content-type'), 'image/jpeg');
     assert.ok(calls.some((c) => c.includes('/places/ChIJjoe/photos/abc/media')));
+    // Schlüssel weg: keine veralteten Google-Daten mehr. Schlüssel wieder da: sofort zurück
+    const joeNow = async () => (await (await call('/trip')).json()).places.find((p) => p.id === joe.id);
+    await call('/trip', { method: 'PATCH', body: { gkey: '' } });
+    assert.equal((await joeNow()).g, null);
+    await call('/trip', { method: 'PATCH', body: { gkey: 'AIzaTESTTESTTESTTESTTESTTESTTESTTEST123' } });
+    assert.equal((await joeNow()).g.rating, 4.5);
+    // Kostenbremse: gezählt wird jeder Abruf, am Limit geht nichts mehr an Google
+    const { LIMITS, googleMonth, fillPlaces } = await import('../server/google.js');
+    const count = async (k) => Number((await env.DB.prepare('SELECT v FROM meta WHERE k = ?').bind(`google:${googleMonth()}:${k}`).first())?.v || 0);
+    assert.equal(googleMonth(Date.parse('2027-01-01T05:00:00Z')), '2026-12');
+    assert.equal(await count('fotos'), 1);
+    assert.ok(await count('abgleich') >= 2);
+    for (const [k, v] of Object.entries(LIMITS)) await env.DB.prepare('INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').bind(`google:${googleMonth()}:${k}`, String(v - 1)).run();
+    calls.length = 0;
+    assert.equal((await handle(env, `/gphoto/${joe.id}`, {})).status, 200);
+    assert.equal((await handle(env, `/gphoto/${joe.id}`, {})).status, 404);
+    assert.equal((await call('/google/search?q=Joe')).status, 200);
+    assert.notEqual((await call('/google/search?q=Joe')).status, 200);
+    assert.equal(calls.length, 2);
+    // Abgleich am Limit: Ort bleibt offen und kommt nächsten Monat dran
+    await env.DB.prepare("UPDATE meta SET v = '99999' WHERE k LIKE 'google:%'").run();
+    await env.DB.prepare("UPDATE places SET gtried = 0 WHERE title = 'Irgendwas Unbekanntes'").run();
+    const t = await env.DB.prepare('SELECT * FROM trips').first();
+    assert.equal((await fillPlaces(env, t)).left, 1);
+    assert.equal(calls.length, 2);
   } finally { globalThis.fetch = realFetch; }
 });
 

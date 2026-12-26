@@ -78,7 +78,7 @@ export async function writeBlurbs(env, { limit = 60, tripId = null, debug = null
       let g = null;
       try { g = JSON.parse(p.ginfo || 'null'); } catch { /* egal */ }
       const key = googleKey(env, { gkey: p.t_gkey });
-      const extra = key && p.gplace ? await googleNotes(key, p.gplace).catch(() => '') : '';
+      const extra = key && p.gplace ? await googleNotes(env, key, p.gplace).catch(() => '') : '';
       return [`${k + 1}. ${p.title}`, p.area && `Gegend: ${p.area}`, `Art: ${p.cat}`, p.t_dest && `Stadt: ${p.t_dest}`,
         p.note && `Notiz der Gruppe: ${p.note.slice(0, 200)}`, g?.rating && `Google: ${g.rating} Sterne (${g.n || '?'} Bewertungen)`, extra].filter(Boolean).join(' | ');
     }));

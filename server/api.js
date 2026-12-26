@@ -62,12 +62,14 @@ function tripOut(trip) {
   return { id, name, dest, theme, start, end, tz, homeTz: home_tz, mapsUrl: maps_url, mapsSyncedAt: maps_synced_at, briefingHour: briefing_hour, days: daysOf(trip), hotel: safeJSON(trip.hotel || 'null', null), region: regionOut(trip), google: Boolean(trip.gkey || trip.genv) };
 }
 
-function placeOut(p) {
+// google: ohne Schlüssel gehen keine Google-Daten an die App (Fotos laden dann nicht, Öffnungszeiten veralten).
+// Sie bleiben gespeichert und sind mit einem neuen Schlüssel sofort wieder da.
+function placeOut(p, google) {
   return {
     id: p.id, title: p.title, area: p.area, cat: p.cat, note: p.note, lat: p.lat, lng: p.lng, approx: !!p.approx,
     slot: p.slot || null, url: p.url, image: p.image, imageCredit: safeJSON(p.image_credit || 'null', null), imageTried: !!p.image_tried, source: p.source, day: p.day, time: p.time, ord: p.ord, booked: !!p.booked, hours: p.hours,
     createdBy: p.created_by, createdAt: p.created_at, updatedAt: p.updated_at,
-    g: gOut(p), gTried: !!p.gtried, blurb: p.blurb || null, blurbV: p.blurb_v || null,
+    g: google ? gOut(p) : null, gTried: !!p.gtried, blurb: p.blurb || null, blurbV: p.blurb_v || null,
   };
 }
 function gOut(p) {
@@ -244,7 +246,7 @@ export async function handleApi(request, env, url, ctx) {
       ...(locating ? { locating } : {}),
       me: publicMember(me), trip: tripOut(trip),
       members: s.members.map(publicMember),
-      places: s.places.map(placeOut),
+      places: s.places.map((p) => placeOut(p, Boolean(googleKey(env, trip)))),
       hearts: s.hearts.map((h) => [h.place_id, h.member_id]),
       comments: s.comments.map((c) => ({ id: c.id, target: c.target, by: c.member_id, body: c.body, file: c.file_id, at: c.created_at })),
       items: s.items.map(itemOut),
@@ -382,7 +384,7 @@ export async function handleApi(request, env, url, ctx) {
     const q = str(url.searchParams.get('q'), 120);
     if (q.length < 2) return json({ results: [] });
     const lat = num(url.searchParams.get('lat')), lng = num(url.searchParams.get('lng'));
-    try { return json({ results: await searchGoogle(key, q, lat !== null && lng !== null ? { lat, lng } : null) }); }
+    try { return json({ results: await searchGoogle(env, key, q, lat !== null && lng !== null ? { lat, lng } : null) }); }
     catch (e) { return fail(502, `Google-Suche: ${e.message}`); }
   }
 
