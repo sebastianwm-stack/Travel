@@ -2,6 +2,7 @@
 // Jede Stunde prüft der Cron, ob irgendwo das Abendbriefing fällig ist (briefing.js).
 import { ensureSchema, fail } from './util.js';
 import { handleApi } from './api.js';
+import { handleMcp } from './mcp.js';
 import { dailyBlurbs } from './blurbs.js';
 import { runBriefings } from './briefing.js';
 
@@ -29,11 +30,14 @@ async function serveStatic(request, url) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    if (!url.pathname.startsWith('/api/')) return serveStatic(request, url);
+    const mcp = url.pathname === '/mcp' || url.pathname.startsWith('/mcp/');
+    // Programme fragen hier nach Anmelde-Diensten; ohne 404 bekämen sie die App als Antwort
+    if (url.pathname.startsWith('/.well-known/')) return fail(404, 'Nicht gefunden.');
+    if (!mcp && !url.pathname.startsWith('/api/')) return serveStatic(request, url);
     if (!env.DB) return fail(503, 'Die Datenbank ist nicht angebunden (D1-Bindung "DB" fehlt).');
     try {
       await ensureSchema(env.DB);
-      return await handleApi(request, env, url, ctx);
+      return await (mcp ? handleMcp : handleApi)(request, env, url, ctx);
     } catch (e) {
       console.error(e);
       return fail(500, 'Da ist auf dem Server etwas schiefgelaufen.');

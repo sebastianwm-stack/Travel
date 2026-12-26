@@ -617,3 +617,56 @@ test('Karte: Symbol nach Name, sonst nach Art; Ausschnitt dort, wo die meisten O
   assert.ok(Math.abs(h.lat - 38.711) < 0.001);
   assert.equal(hotspot([]), null);
 });
+
+test('MCP: Assistent trägt Orte ein, ist aber kein Mitglied, und sein Schlüssel gilt nur dort', async () => {
+  const env = { DB: memoryD1(), FILES: new Map() };
+  const handle = (path, { method = 'GET', body, token } = {}) => worker.fetch(new Request(`http://x${path}`, {
+    method, headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined,
+  }), env);
+  const setup = await handle('/api/setup', { method: 'POST', body: { trip: { name: 'Lissabon', dest: '', start: '2027-03-01', end: '2027-03-03' }, members: [{ key: 'A', name: 'Ada', role: 'admin' }], places: [{ title: 'Alfama', lat: 38.71, lng: -9.13 }] } });
+  const admin = (await setup.json()).links[0].token;
+  const { id: aid, token } = await (await handle('/api/members', { method: 'POST', token: admin, body: { name: 'Robo', role: 'assistant' } })).json();
+  assert.match(token, /^mcp_/);
+  const rpc = (body, t = token, path = '/mcp') => handle(path, { method: 'POST', body: { jsonrpc: '2.0', id: 1, ...body }, token: t });
+  const tool = async (name, args = {}) => { const { result } = await (await rpc({ method: 'tools/call', params: { name, arguments: args } })).json(); return result.isError ? { error: result.content[0].text } : JSON.parse(result.content[0].text); };
+
+  // Schlüssel: nur für MCP, App-Schlüssel nur für die App
+  assert.equal((await handle('/api/trip', { token })).status, 401);
+  assert.equal((await rpc({ method: 'ping' }, admin)).status, 401);
+  assert.equal((await rpc({ method: 'ping' }, 'mcp_falschfalschfalschfalsch')).status, 401);
+  assert.equal((await rpc({ method: 'ping' }, null, `/mcp/${token}`)).status, 200);
+  assert.equal((await handle('/mcp')).status, 405);
+  assert.equal((await handle('/.well-known/oauth-protected-resource')).status, 404);
+
+  const init = await (await rpc({ method: 'initialize', params: { protocolVersion: '2025-06-18' } })).json();
+  assert.equal(init.result.protocolVersion, '2025-06-18');
+  assert.equal((await handle('/mcp', { method: 'POST', token, body: { jsonrpc: '2.0', method: 'notifications/initialized' } })).status, 202);
+  const { result: { tools } } = await (await rpc({ method: 'tools/list' })).json();
+  assert.ok(tools.every((t) => /^[a-z_]+$/.test(t.name) && t.inputSchema.type === 'object'));
+
+  const add = await tool('orte_hinzufuegen', { orte: [{ name: 'Torre Beispiel', art: 'Sehen', tag: '2027-03-02', abschnitt: 'mittag' }, { name: 'ALFAMA' }] });
+  assert.equal(add.angelegt.length, 1);
+  assert.equal(add.gab_es_schon.length, 1);
+  const id = add.angelegt[0].id;
+  assert.match((await tool('orte_hinzufuegen', { orte: [{ name: 'Gut' }, { name: 'Schlecht', tag: '2030-01-01' }] })).error, /Reisetag/);
+  await tool('ort_aendern', { id, notiz: 'Früh hin', tag: '' });
+  assert.match((await tool('ort_aendern', { id, abschnitt: 'mittag' })).error, /tag/);
+  assert.match((await tool('ort_entfernen', { id: 'gibtsnicht' })).error, /id/);
+
+  // Für die Bande unsichtbar: kein Mitglied, kein Herz, auch wenn eins in der Datenbank steht
+  await env.DB.prepare('INSERT INTO hearts (place_id, member_id) VALUES (?, ?)').bind(id, aid).run();
+  const t = await (await handle('/api/trip', { token: admin })).json();
+  assert.deepEqual(t.members.map((m) => m.name), ['Ada']);
+  assert.deepEqual(t.assistants.map((m) => m.name), ['Robo']);
+  assert.equal(t.hearts.filter(([p]) => p === id).length, 0);
+  assert.equal(t.places.length, 2, 'nichts halb angelegt');
+  assert.deepEqual([t.places.find((p) => p.id === id).note, t.places.find((p) => p.id === id).day], ['Früh hin', null]);
+  const seen = await tool('reise_ansehen');
+  assert.equal(seen.orte.length, 2);
+  assert.ok(!JSON.stringify(seen).includes('comments'));
+
+  await tool('ort_entfernen', { id });
+  assert.equal((await tool('reise_ansehen')).orte.length, 1);
+  await handle(`/api/members/${aid}`, { method: 'DELETE', token: admin });
+  assert.equal((await rpc({ method: 'ping' })).status, 401, 'entfernt heißt sofort zu');
+});

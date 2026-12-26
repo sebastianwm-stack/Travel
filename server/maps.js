@@ -106,7 +106,7 @@ const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-
 // (auch gelöschte oder zusammengeführte Orte), kommt nicht wieder. Wer einen Ort gespeichert hat, bekommt ein Herz.
 export async function importList(env, trip, parsed, fallbackMember = null) {
   const { results: existing } = await env.DB.prepare('SELECT id, title, lat, lng, approx, source_ref, deleted FROM places WHERE trip_id = ?').bind(trip.id).all();
-  const { results: members } = await env.DB.prepare('SELECT id, name, role FROM members WHERE trip_id = ?').bind(trip.id).all();
+  const { results: members } = await env.DB.prepare("SELECT id, name, role FROM members WHERE trip_id = ? AND role <> 'assistant'").bind(trip.id).all();
   const admin = members.find((m) => m.role === 'admin');
   // "Charlotte W" gehört zu "Charly": erste drei Buchstaben des Vornamens vergleichen
   const memberFor = (by) => {

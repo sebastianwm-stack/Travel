@@ -22,13 +22,18 @@ async function body(request) {
   return request.json().catch(() => ({}));
 }
 
+// Assistenten (role "assistant") bearbeiten mit, sind aber keine Mitreisenden: nicht in der Bande, keine Herzen.
+// Ihr Schlüssel (mcp_…) gilt nur für Anfragen, die mcp.js selbst stellt.
+export const viaMcp = new WeakSet();
+const newMcpToken = () => `mcp_${newToken()}`;
+
 // Person und Reise mit einer einzigen Abfrage (jede Datenbank-Runde kostet Zeit)
 const TRIP_COLS = ['id', 'name', 'dest', 'theme', 'start', 'end', 'tz', 'home_tz', 'maps_url', 'maps_synced_at', 'briefing_hour', 'last_briefing', 'created_at', 'hotel', 'gkey', 'region'];
 const TRIP_JSON = `json_object(${TRIP_COLS.map((c) => `'${c}', t."${c}"`).join(', ')})`;
 async function auth(request, env, ctx) {
   const h = request.headers.get('authorization') || '';
   const token = h.startsWith('Bearer ') ? h.slice(7).trim() : '';
-  if (token.length < 20) return null;
+  if (token.length < 20 || token.startsWith('mcp_') !== viaMcp.has(request)) return null;
   const row = await env.DB.prepare(`SELECT m.*, ${TRIP_JSON} AS trip_json FROM members m JOIN trips t ON t.id = m.trip_id WHERE m.token_hash = ?`).bind(await sha256(token)).first();
   if (!row) return null;
   const { trip_json, ...me } = row;
@@ -54,7 +59,8 @@ async function loadState(env, trip) {
     q('SELECT * FROM files WHERE trip_id = ?'),
   ]);
   const [members, places, hearts, comments, items, files] = res.map((r) => r.results || []);
-  return { members, places, hearts, comments, items, files };
+  const helpers = new Set(members.filter((m) => m.role === 'assistant').map((m) => m.id));
+  return { members: members.filter((m) => !helpers.has(m.id)), assistants: members.filter((m) => helpers.has(m.id)), places, hearts: hearts.filter((h) => !helpers.has(h.member_id)), comments, items, files };
 }
 
 function tripOut(trip) {
@@ -246,6 +252,7 @@ export async function handleApi(request, env, url, ctx) {
       ...(locating ? { locating } : {}),
       me: publicMember(me), trip: tripOut(trip),
       members: s.members.map(publicMember),
+      ...(isAdmin ? { assistants: s.assistants.map(publicMember) } : {}),
       places: s.places.map((p) => placeOut(p, Boolean(googleKey(env, trip)))),
       hearts: s.hearts.map((h) => [h.place_id, h.member_id]),
       comments: s.comments.map((c) => ({ id: c.id, target: c.target, by: c.member_id, body: c.body, file: c.file_id, at: c.created_at })),
@@ -283,6 +290,8 @@ export async function handleApi(request, env, url, ctx) {
     return json({ ok: true });
   }
 
+  if (path === '/mcp-check') return json({ ok: true });
+
   if (path === '/me' && method === 'PATCH') {
     const b = await body(request);
     const name = str(b.name, 40) || me.name;
@@ -312,7 +321,7 @@ export async function handleApi(request, env, url, ctx) {
       str(info.url || b.url, 1000), b.link ? 'link' : 'manual', isDate(b.day) ? b.day : null, isTime(b.time) ? b.time : '', now, me.id, now, now).run();
     if (SLOTS.includes(b.slot) && isDate(b.day)) await env.DB.prepare('UPDATE places SET slot = ? WHERE id = ?').bind(b.slot, id).run();
     if (typeof b.gplace === 'string' && /^[A-Za-z0-9_-]{10,300}$/.test(b.gplace)) await env.DB.prepare('UPDATE places SET gplace = ? WHERE id = ?').bind(b.gplace, id).run();
-    await env.DB.prepare('INSERT OR IGNORE INTO hearts (place_id, member_id) VALUES (?, ?)').bind(id, me.id).run();
+    if (me.role !== 'assistant') await env.DB.prepare('INSERT OR IGNORE INTO hearts (place_id, member_id) VALUES (?, ?)').bind(id, me.id).run();
     if (googleKey(env, trip)) ctx?.waitUntil?.(fillPlaces(env, trip, { ids: [id], limit: 1 }).catch(() => {}));
     return json({ id });
   }
@@ -526,16 +535,17 @@ export async function handleApi(request, env, url, ctx) {
     if (!name) return fail(400, 'Bitte einen Namen angeben.');
     const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM members WHERE trip_id = ?').bind(trip.id).first();
     const id = rid();
-    const token = newToken();
+    const role = ['admin', 'assistant'].includes(b.role) ? b.role : 'member';
+    const token = role === 'assistant' ? newMcpToken() : newToken();
     await env.DB.prepare('INSERT INTO members (id, trip_id, name, color, role, token_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .bind(id, trip.id, name, COLORS[count.n % COLORS.length], b.role === 'admin' ? 'admin' : 'member', await sha256(token), now).run();
+      .bind(id, trip.id, name, COLORS[count.n % COLORS.length], role, await sha256(token), now).run();
     return json({ id, token });
   }
   if ((m = path.match(/^\/members\/([a-z0-9]+)\/link$/)) && method === 'POST') {
     if (!isAdmin && m[1] !== me.id) return fail(403, 'Nur die Reiseleitung kann Links erneuern.');
-    const t = await env.DB.prepare('SELECT id FROM members WHERE id = ? AND trip_id = ?').bind(m[1], trip.id).first();
+    const t = await env.DB.prepare('SELECT id, role FROM members WHERE id = ? AND trip_id = ?').bind(m[1], trip.id).first();
     if (!t) return fail(404, 'Person nicht gefunden.');
-    const token = newToken();
+    const token = t.role === 'assistant' ? newMcpToken() : newToken();
     await env.DB.prepare('UPDATE members SET token_hash = ? WHERE id = ?').bind(await sha256(token), t.id).run();
     await env.DB.prepare('DELETE FROM push_subs WHERE member_id = ?').bind(t.id).run();
     return json({ token });

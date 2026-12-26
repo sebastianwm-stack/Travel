@@ -113,7 +113,7 @@ function favorites() {
 function newsBlock() {
   const mine = me().id;
   const news = [...S.data.comments].filter((c) => c.by !== mine).sort((a, b) => b.at - a.at).slice(0, 4);
-  const fresh = [...S.data.places].filter((p) => p.createdBy && p.createdBy !== mine && p.source !== 'import').sort((a, b) => b.createdAt - a.createdAt).slice(0, 3);
+  const fresh = [...S.data.places].filter((p) => member(p.createdBy) && p.createdBy !== mine && p.source !== 'import').sort((a, b) => b.createdAt - a.createdAt).slice(0, 3);
   const items = [
     ...news.map((c) => ({ at: c.at, html: newsComment(c) })),
     ...fresh.map((p) => ({ at: p.createdAt, html: `<button class="news" data-act="openPlace" data-id="${p.id}">${avatar(member(p.createdBy))}<span><b>${esc(member(p.createdBy)?.name)}</b> hat <b>${esc(p.title)}</b> zu den Ideen gelegt<small>${ago(p.createdAt)}</small></span></button>` })),
@@ -223,6 +223,34 @@ function googleBlock() {
     </details></section>`;
 }
 
+// ---------- KI-Zugang (MCP, server/mcp.js) ----------
+function assistantBlock() {
+  const list = S.data.assistants || [];
+  return `<section class="block"><div class="block-h"><h2>KI-Zugang</h2></div>
+    <p class="hint">Ein Assistent wie Muse kann direkt Orte eintragen und einplanen, ohne Browser. Er zählt nicht zur Bande. Flüge, Dateien und Kommentare sieht er nicht.</p>
+    <div class="members">${list.map((a) => `<div class="mem"><span class="ic">${ICON.spark}</span><span><b>${esc(a.name)}</b><small>${a.lastSeen ? `zuletzt ${ago(a.lastSeen)}` : 'noch nicht verbunden'}</small></span>
+      <button class="btn sm" data-act="aiKey" data-id="${a.id}" data-name="${esc(a.name)}">Verbinden</button>
+      <button class="btn sm ghost" data-act="aiOff" data-id="${a.id}" data-name="${esc(a.name)}">Entfernen</button></div>`).join('')}</div>
+    <button class="btn wide${list.length ? ' ghost' : ' primary'}" data-act="aiNew">${ICON.plus}Assistent hinzufügen</button></section>`;
+}
+function showAiKey(name, token) {
+  const url = `${location.origin}/mcp`;
+  const msg = `Richte bitte einen Custom Connector ein. Name: Reisebande ${trip().dest}. Es ist ein MCP-Server mit Streamable HTTP unter ${url}. Anmeldung mit dem Header "Authorization: Bearer <Schlüssel>". Frag mich über deine sichere Eingabe nach dem Schlüssel, nicht hier im Chat. Ruf danach zum Test reise_ansehen auf und nutz ab jetzt nur noch diesen Connector statt des Browsers.`;
+  const sheet = openSheet(`<div class="sh-head"><h2>${esc(name)} verbinden</h2><button class="icon" data-close aria-label="Schließen">${ICON.close}</button></div>
+    <p class="hint">1. Diesen Text ${esc(name)} in den Chat schicken.</p>
+    <button class="btn primary wide" data-copy="msg">${ICON.link}Text kopieren</button>
+    <p class="hint">2. Wenn ${esc(name)} nach dem Schlüssel fragt, diesen einfügen. Er wird nur jetzt angezeigt.</p>
+    <button class="btn wide" data-copy="key">${ICON.link}Schlüssel kopieren</button>
+    <p class="hint">Wer den Schlüssel hat, kann die Orte dieser Reise sehen und ändern. Mit "Entfernen" ist er sofort ungültig.</p>`, { tall: true });
+  sheet.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-copy]');
+    if (!b) return;
+    const text = b.dataset.copy === 'key' ? token : msg;
+    try { await navigator.clipboard.writeText(text); toast('Kopiert'); }
+    catch { b.insertAdjacentHTML('afterend', `<textarea class="copybox" readonly rows="4">${esc(text)}</textarea>`); sheet.querySelector('.copybox').select(); }
+  });
+}
+
 // ---------- INFOS ----------
 const FLIGHT_DIR = { hin: 'Hinflug', rueck: 'Rückflug' };
 function itemSub(i) {
@@ -294,6 +322,7 @@ export function viewInfos() {
       ${isAdmin ? `<button class="btn primary wide" data-act="invite">${ICON.plus}Jemanden einladen</button>` : ''}
       <button class="btn wide ghost" data-act="trips">Andere Reise öffnen</button>
     </section>
+    ${isAdmin ? assistantBlock() : ''}
 
     <section class="block"><div class="block-h"><h2>Abendbriefing</h2></div>
       <p class="hint">Um ${t.briefingHour} Uhr Ortszeit kommt der Plan für morgen aufs Handy, am Abend vor dem Abflug schon zu Hause.</p>
@@ -382,6 +411,20 @@ register({
   relink: async (el) => {
     if (!confirm(`Neuen persönlichen Link für ${el.dataset.name} erzeugen? Der alte gilt dann nicht mehr. Das braucht man nur, wenn das Handy weg ist.`)) return;
     try { const r = await api(`/members/${el.dataset.id}/link`, { method: 'POST' }); showLink(el.dataset.name, r.token); } catch (err) { toast(err.message); }
+  },
+  aiNew: async () => {
+    const name = prompt('Wie heißt der Assistent?', 'Muse')?.trim();
+    if (!name) return;
+    try { const r = await mutate('/members', { method: 'POST', body: { name, role: 'assistant' } }); showAiKey(name, r.token); } catch (err) { toast(err.message); }
+  },
+  aiKey: async (el) => {
+    const { id, name } = el.dataset;
+    if (!confirm(`Neuen Schlüssel für ${name} erzeugen? Bisherige Zugänge von ${name} zu dieser Reise gelten dann nicht mehr.`)) return;
+    try { const r = await mutate(`/members/${id}/link`, { method: 'POST' }); showAiKey(name, r.token); } catch (err) { toast(err.message); }
+  },
+  aiOff: async (el) => {
+    if (!confirm(`${el.dataset.name} den Zugang nehmen? Eingetragene Orte bleiben.`)) return;
+    try { await mutate(`/members/${el.dataset.id}`, { method: 'DELETE' }); toast('Zugang entfernt'); } catch (err) { toast(err.message); }
   },
   syncMaps: async (el) => {
     el.disabled = true; el.classList.add('busy');
