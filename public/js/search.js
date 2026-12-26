@@ -14,14 +14,20 @@ function catOf(props) {
   return hit ? hit[1] : 'Sehen';
 }
 
-export async function searchPlaces(q, near) {
-  const params = new URLSearchParams({ q, limit: '8', lang: 'en' });
-  if (near) { params.set('lat', near.lat.toFixed(4)); params.set('lon', near.lng.toFixed(4)); }
-  const res = await fetch(`https://photon.komoot.io/api/?${params}`);
+export async function photon(params) {
+  const res = await fetch(`https://photon.komoot.io/api/?${new URLSearchParams(params)}`);
   if (!res.ok) throw new Error('Die Suche ist gerade nicht erreichbar.');
-  const data = await res.json();
+  return (await res.json()).features || [];
+}
+
+// near: { lat, lng, zoom?, box? }. Bei großen Zielen (Land) reicht die Nähe allein nicht, dort zuerst nur im Gebiet suchen.
+export async function searchPlaces(q, near) {
+  const params = { q, limit: '8', lang: 'en', ...(near ? { lat: near.lat.toFixed(4), lon: near.lng.toFixed(4) } : {}), ...(near?.zoom ? { zoom: String(near.zoom) } : {}) };
+  const wide = near?.box && near.zoom < 9;
+  let features = await photon(wide ? { ...params, bbox: near.box.map((x) => x.toFixed(3)).join(',') } : params);
+  if (wide && !features.length) features = await photon(params);
   const seen = new Set();
-  return (data.features || []).map((f) => {
+  return features.map((f) => {
     const p = f.properties;
     const street = [p.street, p.housenumber].filter(Boolean).join(' ');
     return {
@@ -29,6 +35,7 @@ export async function searchPlaces(q, near) {
       area: p.district || p.locality || p.suburb || p.city || '',
       address: [street, p.district || p.locality, p.city].filter(Boolean).join(', '),
       lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0], cat: catOf(p),
+      key: p.osm_key, type: p.type, post: p.postcode || '',
     };
   }).filter((r) => {
     const key = `${r.title}|${r.address}`;

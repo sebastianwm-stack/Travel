@@ -6,6 +6,7 @@ import { sticker, avatars, routeUrl, register, photo, resolveImages, mapsUrl, bl
 import { findImage } from './images.js';
 import { CAT_NAMES } from './themes.js';
 import { searchPlaces } from './search.js';
+import { searchNear, fillLocations, coreTitle } from './locate.js';
 
 // ---------- Kommentare (für Orte, Tage, ganze Reise) ----------
 export function thread(target, { placeholder = 'Notiz schreiben …' } = {}) {
@@ -113,6 +114,7 @@ export function openPlace(id) {
       <figure class="sh-ph ${p.image || p.g?.photo ? '' : 'art'}">${photo(p)}${p.g?.photo ? `<figcaption>${p.g.by ? `Foto: ${p.g.byUrl ? `<a href="${esc(p.g.byUrl)}" target="_blank" rel="noopener">${esc(p.g.by)}</a>` : esc(p.g.by)} · ` : ''}Google</figcaption>` : p.image && p.imageCredit?.t ? `<figcaption>${p.imageCredit.l ? `<a href="${esc(p.imageCredit.l)}" target="_blank" rel="noopener">Foto: ${esc(p.imageCredit.t)}</a>` : `Foto: ${esc(p.imageCredit.t)}`}</figcaption>` : ''}</figure>
       <h2>${esc(p.title)}</h2>
       ${p.area ? `<p class="ar">${esc(p.area)}</p>` : ''}
+      ${Number.isFinite(p.lat) ? '' : `<div class="row-btns"><button class="btn sm" data-locate>${ICON.map}Lage setzen</button></div>`}
       ${googleFacts(p)}
       ${p.blurb ? `${blurbHTML(p, 'big')}<p class="ki-src">Kurzinfo von der KI, aus Notizen${p.g ? ' und Google' : ''}. Kann danebenliegen.</p>` : ''}
       ${p.note ? `<p class="note big">${linkify(p.note)}</p>` : ''}
@@ -144,7 +146,7 @@ export function openPlace(id) {
           <label>Kategorie<select name="cat">${CAT_NAMES.map((c) => `<option ${c === p.cat ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
           <label>Notiz<textarea name="note" rows="3" maxlength="2000">${esc(p.note)}</textarea></label>
           <label>Bild-Link<input name="image" value="${esc(p.image)}" inputmode="url" placeholder="https://…"></label>
-          <div class="row-btns"><button type="button" class="btn sm" data-imgsearch>${ICON.refresh}Bild suchen</button><label class="btn sm">${ICON.clip}Eigenes Foto<input type="file" accept="image/*" hidden data-imgfile></label></div>
+          <div class="row-btns"><button type="button" class="btn sm" data-imgsearch>${ICON.refresh}Bild suchen</button><label class="btn sm">${ICON.clip}Eigenes Foto<input type="file" accept="image/*" hidden data-imgfile></label>${Number.isFinite(p.lat) ? `<button type="button" class="btn sm" data-locate>${ICON.map}Lage ändern</button>` : ''}</div>
           <div class="row-btns"><button class="btn primary">Speichern</button><button type="button" class="btn danger" data-delete>${ICON.trash}Löschen</button></div>
         </form>
       </details>`, { tall: true, onClose: () => { current = null; } });
@@ -179,6 +181,7 @@ export function openPlace(id) {
       if (!confirm(`${p.title} löschen?`)) return;
       try { await mutate(`/places/${p.id}`, { method: 'DELETE' }); closeSheet(); toast('Gelöscht'); } catch (err) { toast(err.message); }
     });
+    sheet.querySelector('[data-locate]')?.addEventListener('click', () => openLocate(p.id));
     sheet.querySelector('[data-imgsearch]').addEventListener('click', async (e) => {
       e.target.classList.add('busy');
       try {
@@ -213,8 +216,7 @@ export function openAddIdea({ day = null, slot = null } = {}) {
     <div class="results" aria-live="polite"><p class="hint">Name tippen und Treffer antippen. Ein Google-Maps-Link geht auch.</p></div>`, { tall: true });
   const input = sheet.querySelector('[data-q]');
   const box = sheet.querySelector('.results');
-  const withCoords = S.data.places.filter((p) => Number.isFinite(p.lat));
-  const near = withCoords.length ? { lat: withCoords.reduce((n, p) => n + p.lat, 0) / withCoords.length, lng: withCoords.reduce((n, p) => n + p.lng, 0) / withCoords.length } : null;
+  const near = searchNear();
   let results = [];
   let timer, seq = 0;
   const create = async (body) => {
@@ -222,6 +224,11 @@ export function openAddIdea({ day = null, slot = null } = {}) {
     try {
       const r = await mutate('/places', { method: 'POST', body: { ...body, ...(day ? { day } : {}), ...(slot ? { slot } : {}) } });
       closeSheet(); toast('Ist drin'); openPlace(r.id);
+      if (!Number.isFinite(place(r.id)?.lat)) fillLocations().then((n) => {
+        const el = document.querySelector('#sheet .sheet');
+        const typing = el?.querySelector('details.edit[open]') || [...(el?.querySelectorAll('form.composer textarea') || [])].some((t) => t.value);
+        if (n && !typing) rerenderSheet(); // Getipptes nicht wegwerfen
+      });
     } catch (err) { toast(err.message); box.classList.remove('busy'); }
   };
   const draw = (q) => {
@@ -238,7 +245,7 @@ export function openAddIdea({ day = null, slot = null } = {}) {
     draw(q); // eigene Orte sofort zeigen, Ortssuche kommt dazu
     timer = setTimeout(async () => {
       const mine = ++seq;
-      try { const r = trip().google ? await googleSearch(q, near) : await searchPlaces(q, near); if (mine === seq) { results = r; draw(q); } }
+      try { const r = await findPlaces(q, near); if (mine === seq) { results = r; draw(q); } }
       catch (err) { if (mine === seq) { results = []; draw(q); } }
     }, 280);
   });
@@ -252,6 +259,44 @@ export function openAddIdea({ day = null, slot = null } = {}) {
     else { const r = results[Number(b.dataset.i)]; create({ title: r.title, area: r.area, lat: r.lat, lng: r.lng, cat: r.cat, ...(r.gplace ? { gplace: r.gplace } : {}) }); }
   });
 }
+
+// ---------- Lage setzen ----------
+// Für Orte, die nur einen Namen haben oder an der falschen Stelle liegen. Name und Notizen bleiben.
+function openLocate(id) {
+  const p = place(id);
+  const back = () => { closeSheet(); openPlace(id); };
+  const sheet = openSheet(`
+    <div class="sh-head"><h2>Wo ist das?</h2><button class="icon" data-back aria-label="Zurück">${ICON.back}</button></div>
+    <input class="search big" type="search" placeholder="Name oder Adresse suchen" value="${esc(coreTitle(p.title))}" autocomplete="off" aria-label="Lage suchen" autofocus data-q>
+    <div class="results" aria-live="polite"></div>`, { tall: true });
+  const input = sheet.querySelector('[data-q]');
+  const box = sheet.querySelector('.results');
+  const near = searchNear();
+  let results = [], timer, seq = 0;
+  const search = async () => {
+    const q = input.value.trim(), mine = ++seq;
+    if (q.length < 2) { box.innerHTML = '<p class="hint">Such nach dem Namen oder der Adresse und tipp den passenden Treffer an.</p>'; return; }
+    let r = null;
+    try { r = await findPlaces(q, near); } catch { /* unten */ }
+    if (mine !== seq) return;
+    results = r || [];
+    box.innerHTML = results.map((x, i) => `<button class="res" data-i="${i}">${ICON.map}<span><b>${esc(x.title)}</b><small>${esc(x.address || x.area)}</small></span></button>`).join('')
+      || `<p class="hint">${r ? 'Nichts gefunden. Versuch es kürzer oder mit der Adresse.' : 'Die Suche ist gerade nicht erreichbar.'}</p>`;
+  };
+  input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(search, 280); });
+  sheet.querySelector('[data-back]').addEventListener('click', back);
+  box.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-i]');
+    if (!b) return;
+    const r = results[Number(b.dataset.i)];
+    box.classList.add('busy');
+    try { await mutate(`/places/${id}`, { method: 'PATCH', body: { lat: r.lat, lng: r.lng } }); back(); toast('Lage gespeichert'); }
+    catch (err) { toast(err.message); box.classList.remove('busy'); }
+  });
+  search();
+}
+
+const findPlaces = async (q, near) => (trip().google ? googleSearch(q, await near) : searchPlaces(q, await near));
 
 // Suche über Google (auf dem Server, der Schlüssel bleibt dort); bei Fehlern die freie Suche
 async function googleSearch(q, near) {

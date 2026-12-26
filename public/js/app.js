@@ -7,6 +7,7 @@ import { viewToday, viewIdeas, viewInfos, mountView } from './views.js';
 import { viewPlan, mountPlan } from './plan.js';
 import { themeFor, skylineSVG } from './themes.js';
 import { autoFill } from './images.js';
+import { fillLocations } from './locate.js';
 import { maybeTour } from './tour.js';
 import './sheets.js';
 
@@ -286,8 +287,16 @@ async function googleFill() {
 }
 actions.googleFill = googleFill;
 
-function fillImagesLater() {
+// Orte, die nur einen Namen haben, auf der Karte finden (locate.js)
+async function locateLater() {
+  await new Promise((r) => setTimeout(r, 800));
+  const n = await fillLocations();
+  if (n) toast(`${n === 1 ? '1 Ort' : `${n} Orte`} auf der Karte gefunden`, 4000);
+}
+
+async function fillImagesLater() {
   setTimeout(googleFill, 1200);
+  await locateLater().catch(() => {}); // mit Lage findet die Bildsuche die besseren Bilder
   // Wikipedia nur für Orte, zu denen Google kein Foto hat (oder ohne Google)
   const missing = S.data.places.filter((p) => !p.image && !p.imageTried && !p.g?.photo && (!trip().google || p.gTried));
   if (!missing.length) return;

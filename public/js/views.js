@@ -10,6 +10,7 @@ import { deck, swipeHTML, mountSwipe } from './swipe.js';
 import { CATS, CAT_NAMES, THEMES } from './themes.js';
 import { api } from './api.js';
 import { searchPlaces } from './search.js';
+import { searchNear } from './locate.js';
 import { pushState, enablePush, disablePush, testPush } from './push.js';
 
 export const ui = { cat: 'Alle', onlyOpen: true, q: '', ideasMode: null, limit: 40 };
@@ -408,15 +409,14 @@ register({
       <input class="search big" type="search" placeholder="Hotel oder Adresse suchen" autocomplete="off" autofocus data-q aria-label="Unterkunft suchen">
       <div class="results"></div>`, { tall: true });
     const input = sheet.querySelector('[data-q]'); const box = sheet.querySelector('.results');
-    const withCoords = S.data.places.filter((p) => Number.isFinite(p.lat));
-    const near = withCoords.length ? { lat: withCoords[0].lat, lng: withCoords[0].lng } : null;
+    const near = searchNear();
     let results = []; let timer;
     input.addEventListener('input', () => {
       clearTimeout(timer);
       const q = input.value.trim();
       if (q.length < 2) { box.innerHTML = ''; return; }
       timer = setTimeout(async () => {
-        try { results = await searchPlaces(q, near); } catch { results = []; }
+        try { results = await searchPlaces(q, await near); } catch { results = []; }
         box.innerHTML = results.map((r, i) => `<button class="res" data-i="${i}">${ICON.bed}<span><b>${esc(r.title)}</b><small>${esc(r.address || r.area)}</small></span></button>`).join('') || '<p class="hint">Nichts gefunden.</p>';
       }, 280);
     });

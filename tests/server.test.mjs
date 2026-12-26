@@ -444,3 +444,90 @@ test('Für unterwegs: Kacheln decken das Gebiet aller Orte ab, Fotos aus Google 
   const ph = photoList([{ id: 'a', g: { photo: true, v: 'x' } }, { id: 'b', image: 'https://upload.wikimedia.org/x.jpg' }, { id: 'c' }]);
   assert.deepEqual(ph.map((p) => p.url), ['/api/gphoto/a?v=x', 'https://upload.wikimedia.org/x.jpg']);
 });
+
+// Kurzform einer Photon-Antwort
+const pho = (name, lng, lat, p = {}) => ({ geometry: { coordinates: [lng, lat] }, properties: { name, city: 'Lisbon', country: 'Portugal', osm_key: 'tourism', osm_value: 'attraction', type: 'house', ...p } });
+const LISSABON = [
+  pho('Lissabon', 24.99, 65.59, { osm_key: 'highway', type: 'street' }),
+  pho('Lisbon', -9.1366, 38.7078, { osm_key: 'place', osm_value: 'city', type: 'city', extent: [-9.2298, 38.7968, -9.0863, 38.6914] }),
+];
+
+test('Suche ohne Orte: das Reiseziel gibt die Richtung vor, ein ganzes Land zählt weiträumig', async () => {
+  const { regionFrom, searchNear } = await import('../public/js/locate.js');
+  const { S } = await import('../public/js/state.js');
+  const { searchPlaces } = await import('../public/js/search.js');
+  const city = regionFrom(LISSABON);
+  assert.deepEqual([city.lat, city.lng, city.zoom], [38.7078, -9.1366, 12]);
+  assert.deepEqual(city.box, [-9.2298, 38.6914, -9.0863, 38.7968]);
+  assert.equal(regionFrom([pho('Portugal', -8, 39.6, { osm_key: 'place', type: 'country', extent: [-9.5, 42.2, -6.2, 36.9] })]).zoom, 6);
+  assert.equal(regionFrom([]), null);
+
+  const real = globalThis.fetch;
+  const urls = [];
+  globalThis.fetch = async (u) => { urls.push(new URL(u)); return Response.json({ features: LISSABON }); };
+  try {
+    S.data = { trip: { id: 't', dest: 'Lissabon', hotel: null }, places: [{ title: 'Alfama', lat: null, lng: null }] };
+    await searchPlaces('Mercado', await searchNear());
+    assert.equal(urls.at(-1).searchParams.get('lat'), '38.7078');
+    assert.equal(urls.at(-1).searchParams.get('lon'), '-9.1366');
+    assert.equal(urls.at(-1).searchParams.get('bbox'), null);
+    // ganzes Land: erst nur im Gebiet, ohne Treffer dann überall
+    urls.length = 0;
+    globalThis.fetch = async (u) => { urls.push(new URL(u)); return Response.json({ features: urls.length > 1 ? LISSABON : [] }); };
+    assert.ok((await searchPlaces('Mercado', { lat: 39.6, lng: -8, zoom: 6, box: [-9.5, 36.9, -6.2, 42.2] })).length);
+    assert.deepEqual(urls.map((u) => u.searchParams.get('bbox')), ['-9.500,36.900,-6.200,42.200', null]);
+    // Unterkunft geht vor Reiseziel, Orte gehen vor Unterkunft
+    S.data.trip.hotel = { name: 'H', lat: 1, lng: 2 };
+    assert.deepEqual(await searchNear(), { lat: 1, lng: 2 });
+    S.data.places.push({ title: 'X', lat: 3, lng: 4 });
+    assert.deepEqual(await searchNear(), { lat: 3, lng: 4 });
+  } finally { globalThis.fetch = real; S.data = null; }
+});
+
+test('Lage nachschlagen: nur sichere Treffer', async () => {
+  const { pickSure, regionFrom } = await import('../public/js/locate.js');
+  const region = regionFrom(LISSABON);
+  const r = (title, lng, lat, x = {}) => ({ title, lng, lat, address: '', post: '', key: 'tourism', type: 'house', ...x });
+  const pick = (title, res, area = '') => pickSure({ title, area }, res, 'Lissabon', region);
+
+  assert.deepEqual(pick('Torre de Belém Lissabon', [r('Torre de Belém', -9.216, 38.6916)]), { lat: 38.6916, lng: -9.216, approx: false });
+  // Gegend im Titel steht beim Treffer in der Adresse, Zusätze zählen nicht
+  assert.ok(pick('Café Azul Chiado – noch nicht reserviert', [r('Café Azul', -9.14, 38.71, { key: 'amenity', address: 'Rua 1, Chiado, Lisbon' })]));
+  // Viertel und Straßen: ungefähr
+  assert.equal(pick('Alfama', [r('Alfama', -9.13, 38.71, { key: 'place', type: 'district' })]).approx, true);
+  // nicht sicher: halber Name, anderer Ort, falsche Stadt, Allerweltswort, kein Ort
+  assert.equal(pick('Hotel Azul am Hafen', [r('Hotel Azul', -9.14, 38.71)]), null);
+  assert.equal(pick('Café Azul', [r('Café Azul Belém', -9.2, 38.7)]), null);
+  assert.equal(pick('Torre de Belém', [r('Torre de Belém', -46.6, -23.5)]), null);
+  assert.equal(pick('Frühstück', [r('Frühstück', -9.14, 38.71, { key: 'amenity' })]), null);
+  assert.equal(pick('Lissabon Mai 2030 – Datum offen', [r('Lisbon', -9.13, 38.7, { key: 'place' })]), null);
+  // zwei Filialen: nur, wenn die Gegend entscheidet
+  const two = [r('Pão Bom', -9.14, 38.71, { address: 'Rua 1, Chiado' }), r('Pão Bom', -9.2, 38.7, { address: 'Rua 2, Belém' })];
+  assert.equal(pick('Pão Bom', two), null);
+  assert.equal(pick('Pão Bom', two, 'Belém').lng, -9.2);
+});
+
+test('Lage speichern: automatisch nur ohne vorhandene Lage, von Hand immer, neuer Name sucht neu', async () => {
+  const env = { DB: memoryD1(), FILES: new Map() };
+  const call = (path, { method = 'GET', body, token } = {}) => worker.fetch(new Request(`http://x/api${path}`, {
+    method, headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined,
+  }), env);
+  const { links } = await (await call('/setup', { method: 'POST', body: { trip: { name: 'T', dest: 'Lissabon' }, members: [{ key: 'A', name: 'A', role: 'admin' }], places: [{ title: 'Alfama' }] } })).json();
+  const token = links[0].token;
+  const get = async () => (await (await call('/trip', { token })).json()).places[0];
+  const { id } = await get();
+  const patch = async (body, path = `/places/${id}`) => { assert.equal((await call(path, { method: 'PATCH', token, body })).status, 200); return get(); };
+
+  assert.equal((await get()).geoTried, false);
+  assert.equal((await patch({ geoTried: true })).geoTried, true);
+  assert.equal((await patch({ title: 'Alfama', area: '' })).geoTried, true);
+  assert.equal((await patch({ title: 'Alfama Viertel' })).geoTried, false);
+  await patch({ geoTried: true });
+  assert.equal((await patch({ dest: 'Porto' }, '/trip')).geoTried, false);
+  let p = await patch({ lat: 38.71, lng: -9.13, approx: true, auto: true });
+  assert.deepEqual([p.lat, p.approx, p.geoTried], [38.71, true, true]);
+  p = await patch({ lat: 1, lng: 1, auto: true });
+  assert.equal(p.lat, 38.71);
+  p = await patch({ lat: 38.72, lng: -9.14 });
+  assert.deepEqual([p.lat, p.approx], [38.72, false]);
+});

@@ -63,7 +63,7 @@ function tripOut(trip) {
 
 function placeOut(p) {
   return {
-    id: p.id, title: p.title, area: p.area, cat: p.cat, note: p.note, lat: p.lat, lng: p.lng, approx: !!p.approx,
+    id: p.id, title: p.title, area: p.area, cat: p.cat, note: p.note, lat: p.lat, lng: p.lng, approx: !!p.approx, geoTried: !!p.geo_tried,
     slot: p.slot || null, url: p.url, image: p.image, imageCredit: safeJSON(p.image_credit || 'null', null), imageTried: !!p.image_tried, source: p.source, day: p.day, time: p.time, ord: p.ord, booked: !!p.booked, hours: p.hours,
     createdBy: p.created_by, createdAt: p.created_at, updatedAt: p.updated_at,
     g: gOut(p), gTried: !!p.gtried, blurb: p.blurb || null, blurbV: p.blurb_v || null,
@@ -252,7 +252,11 @@ export async function handleApi(request, env, url, ctx) {
     const b = await body(request);
     const f = {};
     if ('name' in b) f.name = str(b.name, 120) || trip.name;
-    if ('dest' in b) f.dest = str(b.dest, 120);
+    if ('dest' in b) {
+      f.dest = str(b.dest, 120);
+      // neues Ziel: Orte ohne Lage nochmal nachschlagen
+      if (f.dest !== trip.dest) await env.DB.prepare('UPDATE places SET geo_tried = 0 WHERE trip_id = ? AND lat IS NULL').bind(trip.id).run();
+    }
     if ('theme' in b) f.theme = str(b.theme, 30) || 'stadt';
     if ('start' in b && isDate(b.start)) f.start = b.start;
     if ('end' in b && isDate(b.end)) f.end = b.end;
@@ -332,7 +336,10 @@ export async function handleApi(request, env, url, ctx) {
         f.image_tried = 1;
       }
       if ('imageTried' in b) f.image_tried = b.imageTried ? 1 : 0;
-      if ('lat' in b && 'lng' in b) { f.lat = num(b.lat); f.lng = num(b.lng); f.approx = 0; }
+      // auto: im Hintergrund nachgeschlagen, überschreibt nie eine vorhandene Lage
+      if ('lat' in b && 'lng' in b && !(b.auto && p.lat !== null)) { f.lat = num(b.lat); f.lng = num(b.lng); f.approx = b.auto && b.approx ? 1 : 0; }
+      if (b.auto || b.geoTried) f.geo_tried = 1;
+      else if (p.lat === null && ((f.title ?? p.title) !== p.title || (f.area ?? p.area) !== p.area)) f.geo_tried = 0;
       f.updated_at = now;
       const keys = Object.keys(f);
       await env.DB.prepare(`UPDATE places SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).bind(...keys.map((k) => f[k]), p.id).run();
