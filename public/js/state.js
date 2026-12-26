@@ -2,6 +2,7 @@
 import { api, cacheState } from './api.js';
 import { todayIn, daysBetween } from './ui.js';
 import { frameOf } from './frame.js';
+import { norm } from './geo.js';
 
 export const S = {
   data: null,        // Antwort von /api/trip
@@ -17,12 +18,15 @@ export function setData(d, { cache = true } = {}) {
 export const onChange = (fn) => S.listeners.add(fn);
 
 let lastJSON = '';
+let locateChecks = 0;
 export async function refresh() {
   const d = await api('/trip');
   S.offlineSince = null;
   // nur neu zeichnen, wenn sich wirklich etwas geändert hat
   const j = JSON.stringify(d);
   if (j !== lastJSON || !S.data) { lastJSON = j; setData(d); }
+  // der Server sucht gerade die Lage von Orten: bald nochmal nachsehen (begrenzt, falls der Dienst klemmt)
+  if (d.locating && locateChecks++ < 10) refreshSoon(6000);
   return d;
 }
 let refreshTimer;
@@ -55,8 +59,6 @@ export const localHeart = (id) => (d) => {
 };
 
 // ---------- Suche in den eigenen Orten ----------
-// unempfindlich für Groß/klein, Akzente, Apostrophe und Wortreihenfolge
-export const norm = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/['’‘`´]/g, '').replace(/&/g, ' and ').replace(/[^a-z0-9äöüß]+/g, ' ').trim();
 export function matchPlaces(q, places = S.data.places) {
   const words = norm(q).split(' ').filter(Boolean);
   if (!words.length) return [];

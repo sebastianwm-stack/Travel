@@ -9,6 +9,7 @@ import { weatherFor, wetDays, weatherLoc } from './weather.js';
 import { writeBlurbs } from './blurbs.js';
 import { googleKey, validKeyFormat, testKey, fillPlaces, photoResponse, searchGoogle } from './google.js';
 import { syncTrip, resolveUrl, importList, parseList, listIdFromUrl } from './maps.js';
+import { locatePlaces, needsLocate, regionOut, photonSearch } from './geo.js';
 import { ask, askStream } from './ai.js';
 import { briefingFor } from './briefing.js';
 import { validEndpoint, pushReady, pushToTrip, sendPushVerbose } from './push.js';
@@ -22,7 +23,7 @@ async function body(request) {
 }
 
 // Person und Reise mit einer einzigen Abfrage (jede Datenbank-Runde kostet Zeit)
-const TRIP_COLS = ['id', 'name', 'dest', 'theme', 'start', 'end', 'tz', 'home_tz', 'maps_url', 'maps_synced_at', 'briefing_hour', 'last_briefing', 'created_at', 'hotel', 'gkey'];
+const TRIP_COLS = ['id', 'name', 'dest', 'theme', 'start', 'end', 'tz', 'home_tz', 'maps_url', 'maps_synced_at', 'briefing_hour', 'last_briefing', 'created_at', 'hotel', 'gkey', 'region'];
 const TRIP_JSON = `json_object(${TRIP_COLS.map((c) => `'${c}', t."${c}"`).join(', ')})`;
 async function auth(request, env, ctx) {
   const h = request.headers.get('authorization') || '';
@@ -58,12 +59,12 @@ async function loadState(env, trip) {
 
 function tripOut(trip) {
   const { id, name, dest, theme, start, end, tz, home_tz, maps_url, maps_synced_at, briefing_hour } = trip;
-  return { id, name, dest, theme, start, end, tz, homeTz: home_tz, mapsUrl: maps_url, mapsSyncedAt: maps_synced_at, briefingHour: briefing_hour, days: daysOf(trip), hotel: safeJSON(trip.hotel || 'null', null), google: Boolean(trip.gkey || trip.genv) };
+  return { id, name, dest, theme, start, end, tz, homeTz: home_tz, mapsUrl: maps_url, mapsSyncedAt: maps_synced_at, briefingHour: briefing_hour, days: daysOf(trip), hotel: safeJSON(trip.hotel || 'null', null), region: regionOut(trip), google: Boolean(trip.gkey || trip.genv) };
 }
 
 function placeOut(p) {
   return {
-    id: p.id, title: p.title, area: p.area, cat: p.cat, note: p.note, lat: p.lat, lng: p.lng, approx: !!p.approx, geoTried: !!p.geo_tried,
+    id: p.id, title: p.title, area: p.area, cat: p.cat, note: p.note, lat: p.lat, lng: p.lng, approx: !!p.approx,
     slot: p.slot || null, url: p.url, image: p.image, imageCredit: safeJSON(p.image_credit || 'null', null), imageTried: !!p.image_tried, source: p.source, day: p.day, time: p.time, ord: p.ord, booked: !!p.booked, hours: p.hours,
     createdBy: p.created_by, createdAt: p.created_at, updatedAt: p.updated_at,
     g: gOut(p), gTried: !!p.gtried, blurb: p.blurb || null, blurbV: p.blurb_v || null,
@@ -236,7 +237,11 @@ export async function handleApi(request, env, url, ctx) {
 
   if (path === '/trip' && method === 'GET') {
     const s = await loadState(env, trip);
+    // Orte ohne Lage im Hintergrund nachschlagen, sie kommen mit einem der nächsten Abrufe
+    const locating = needsLocate(trip, s.places);
+    if (locating) ctx?.waitUntil?.(locatePlaces(env, trip).catch((e) => console.error('geo', e)));
     return json({
+      ...(locating ? { locating } : {}),
       me: publicMember(me), trip: tripOut(trip),
       members: s.members.map(publicMember),
       places: s.places.map(placeOut),
@@ -336,10 +341,9 @@ export async function handleApi(request, env, url, ctx) {
         f.image_tried = 1;
       }
       if ('imageTried' in b) f.image_tried = b.imageTried ? 1 : 0;
-      // auto: im Hintergrund nachgeschlagen, überschreibt nie eine vorhandene Lage
-      if ('lat' in b && 'lng' in b && !(b.auto && p.lat !== null)) { f.lat = num(b.lat); f.lng = num(b.lng); f.approx = b.auto && b.approx ? 1 : 0; }
-      if (b.auto || b.geoTried) f.geo_tried = 1;
-      else if (p.lat === null && ((f.title ?? p.title) !== p.title || (f.area ?? p.area) !== p.area)) f.geo_tried = 0;
+      if ('lat' in b && 'lng' in b) { f.lat = num(b.lat); f.lng = num(b.lng); f.approx = 0; }
+      // neuer Name oder neue Gegend: nochmal nachschlagen (geo.js)
+      if (p.lat === null && ((f.title ?? p.title) !== p.title || (f.area ?? p.area) !== p.area)) f.geo_tried = 0;
       f.updated_at = now;
       const keys = Object.keys(f);
       await env.DB.prepare(`UPDATE places SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).bind(...keys.map((k) => f[k]), p.id).run();
@@ -380,6 +384,14 @@ export async function handleApi(request, env, url, ctx) {
     const lat = num(url.searchParams.get('lat')), lng = num(url.searchParams.get('lng'));
     try { return json({ results: await searchGoogle(key, q, lat !== null && lng !== null ? { lat, lng } : null) }); }
     catch (e) { return fail(502, `Google-Suche: ${e.message}`); }
+  }
+
+  // --- Ortssuche beim Tippen, falls das Gerät Photon nicht direkt erreicht ---
+  if (path === '/search' && method === 'GET') {
+    const params = {};
+    for (const k of ['q', 'lat', 'lon', 'zoom', 'bbox']) { const v = str(url.searchParams.get(k), 120); if (v) params[k] = v; }
+    if ((params.q || '').length < 2) return json({ features: [] });
+    try { return json({ features: await photonSearch(params) }); } catch { return fail(502, 'Die Suche ist gerade nicht erreichbar.'); }
   }
 
   // --- Wetter je Reisetag ---

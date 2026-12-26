@@ -134,4 +134,6 @@ export const MIGRATIONS = [
   ['ALTER TABLE places ADD COLUMN blurb TEXT', 'ALTER TABLE places ADD COLUMN blurb_v TEXT', 'ALTER TABLE places ADD COLUMN blurb_tries INTEGER NOT NULL DEFAULT 0'],
   // 5: Lage schon automatisch nachgeschlagen (Orte, die nur mit Namen angelegt wurden)
   ['ALTER TABLE places ADD COLUMN geo_tried INTEGER NOT NULL DEFAULT 0'],
+  // 6: Lage und Ausdehnung des Reiseziels, JSON { dest, lat, lng, zoom, box }
+  ['ALTER TABLE trips ADD COLUMN region TEXT'],
 ];

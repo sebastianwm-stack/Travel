@@ -6,7 +6,8 @@ import { sticker, avatars, routeUrl, register, photo, resolveImages, mapsUrl, bl
 import { findImage } from './images.js';
 import { CAT_NAMES } from './themes.js';
 import { searchPlaces } from './search.js';
-import { searchNear, fillLocations, coreTitle } from './locate.js';
+import { searchNear } from './locate.js';
+import { coreTitle } from './geo.js';
 
 // ---------- Kommentare (für Orte, Tage, ganze Reise) ----------
 export function thread(target, { placeholder = 'Notiz schreiben …' } = {}) {
@@ -224,11 +225,6 @@ export function openAddIdea({ day = null, slot = null } = {}) {
     try {
       const r = await mutate('/places', { method: 'POST', body: { ...body, ...(day ? { day } : {}), ...(slot ? { slot } : {}) } });
       closeSheet(); toast('Ist drin'); openPlace(r.id);
-      if (!Number.isFinite(place(r.id)?.lat)) fillLocations().then((n) => {
-        const el = document.querySelector('#sheet .sheet');
-        const typing = el?.querySelector('details.edit[open]') || [...(el?.querySelectorAll('form.composer textarea') || [])].some((t) => t.value);
-        if (n && !typing) rerenderSheet(); // Getipptes nicht wegwerfen
-      });
     } catch (err) { toast(err.message); box.classList.remove('busy'); }
   };
   const draw = (q) => {
@@ -246,7 +242,7 @@ export function openAddIdea({ day = null, slot = null } = {}) {
     timer = setTimeout(async () => {
       const mine = ++seq;
       try { const r = await findPlaces(q, near); if (mine === seq) { results = r; draw(q); } }
-      catch (err) { if (mine === seq) { results = []; draw(q); } }
+      catch { if (mine === seq) { results = []; draw(q); box.insertAdjacentHTML('beforeend', '<p class="hint">Die Ortssuche ist gerade nicht erreichbar.</p>'); } }
     }, 280);
   });
   box.addEventListener('click', (e) => {

@@ -1,5 +1,7 @@
 // Ortssuche beim Tippen über Photon (komoot, OpenStreetMap-Daten, ohne Schlüssel).
 // Liefert Name, Gegend, genaue Lage und eine passende Kategorie.
+import { api } from './api.js';
+
 const CAT_BY = [
   [(k, v) => k === 'amenity' && /^(restaurant|fast_food|food_court|biergarten)$/.test(v), 'Essen'],
   [(k, v) => (k === 'amenity' && /^(cafe|ice_cream)$/.test(v)) || (k === 'shop' && /^(bakery|pastry|coffee|confectionery)$/.test(v)), 'Café'],
@@ -15,9 +17,12 @@ function catOf(props) {
 }
 
 export async function photon(params) {
-  const res = await fetch(`https://photon.komoot.io/api/?${new URLSearchParams(params)}`);
-  if (!res.ok) throw new Error('Die Suche ist gerade nicht erreichbar.');
-  return (await res.json()).features || [];
+  const qs = new URLSearchParams(params);
+  try {
+    const res = await fetch(`https://photon.komoot.io/api/?${qs}`);
+    if (res.ok) return (await res.json()).features || [];
+  } catch { /* gesperrt oder gedrosselt: über unseren Server */ }
+  return (await api(`/search?${qs}`)).features || [];
 }
 
 // near: { lat, lng, zoom?, box? }. Bei großen Zielen (Land) reicht die Nähe allein nicht, dort zuerst nur im Gebiet suchen.

@@ -19,7 +19,7 @@ function memoryD1() {
     bind: (...p) => st(sql, p),
     first: async () => { const r = db.prepare(sql).get(...params); return r ? { ...r } : null; },
     all: async () => ({ results: db.prepare(sql).all(...params).map((r) => ({ ...r })) }),
-    run: async () => db.prepare(sql).run(...params),
+    run: async () => ({ meta: { changes: db.prepare(sql).run(...params).changes } }),
   });
   return { prepare: (sql) => st(sql), batch: async (list) => { const out = []; for (const s of list) out.push(/^\s*select/i.test(s.sql || '') ? await s.all() : await s.run()); return out; } };
 }
@@ -453,7 +453,7 @@ const LISSABON = [
 ];
 
 test('Suche ohne Orte: das Reiseziel gibt die Richtung vor, ein ganzes Land zählt weiträumig', async () => {
-  const { regionFrom, searchNear } = await import('../public/js/locate.js');
+  const { regionFrom, searchNear } = await import('../public/js/geo.js').then(async (g) => ({ ...g, ...(await import('../public/js/locate.js')) }));
   const { S } = await import('../public/js/state.js');
   const { searchPlaces } = await import('../public/js/search.js');
   const city = regionFrom(LISSABON);
@@ -485,7 +485,7 @@ test('Suche ohne Orte: das Reiseziel gibt die Richtung vor, ein ganzes Land zäh
 });
 
 test('Lage nachschlagen: nur sichere Treffer', async () => {
-  const { pickSure, regionFrom } = await import('../public/js/locate.js');
+  const { pickSure, pickAddress, addressQueries, titleQuery, regionFrom } = await import('../public/js/geo.js');
   const region = regionFrom(LISSABON);
   const r = (title, lng, lat, x = {}) => ({ title, lng, lat, address: '', post: '', key: 'tourism', type: 'house', ...x });
   const pick = (title, res, area = '') => pickSure({ title, area }, res, 'Lissabon', region);
@@ -505,29 +505,66 @@ test('Lage nachschlagen: nur sichere Treffer', async () => {
   const two = [r('Pão Bom', -9.14, 38.71, { address: 'Rua 1, Chiado' }), r('Pão Bom', -9.2, 38.7, { address: 'Rua 2, Belém' })];
   assert.equal(pick('Pão Bom', two), null);
   assert.equal(pick('Pão Bom', two, 'Belém').lng, -9.2);
+
+  // Adresse in der Gegend: genau nur mit Hausnummer; ohne Straße keine Suche
+  const cafe = { title: 'Café Unbekannt', area: '12 Rua Azul, Lissabon 1200-109' };
+  assert.deepEqual(addressQueries(cafe, 'Lissabon'), ['12 Rua Azul, Lissabon 1200-109', '12 Rua Azul, Lissabon']);
+  assert.deepEqual(addressQueries({ title: 'Günstig essen', area: 'Lissabon (u. a. Rua Azul 3)' }, 'Lissabon'), []);
+  assert.deepEqual(addressQueries({ title: 'Lissabon', area: '12 Rua Azul' }, 'Lissabon'), []);
+  assert.equal(titleQuery({ title: 'Lissabon 🎉' }, 'Lissabon'), null);
+  const rua = [r('Rua Azul', -9.2, 38.7, { type: 'area', address: 'Rua Azul, Belém, 1300-001' }), r('', -9.14, 38.71, { address: '12, Rua Azul, Chiado, 1200-109' })];
+  assert.deepEqual(pickAddress(cafe, rua, 'Lissabon', region), { lat: 38.71, lng: -9.14, approx: false });
+  assert.equal(pickAddress({ ...cafe, area: '14 Rua Azul, Lissabon 1200-109' }, rua, 'Lissabon', region).approx, true);
+  assert.equal(pickAddress({ ...cafe, area: '12 Rua Verde, Lissabon' }, rua, 'Lissabon', region), null);
 });
 
-test('Lage speichern: automatisch nur ohne vorhandene Lage, von Hand immer, neuer Name sucht neu', async () => {
-  const env = { DB: memoryD1(), FILES: new Map() };
+test('Lage nachschlagen auf dem Server: beim Abruf, einmal je Ort, bei Störung Pause', async () => {
+  const { locatePlaces } = await import('../server/geo.js');
+  const files = new Map();
+  const env = { DB: memoryD1(), FILES: { get: async (k) => files.get(k) ?? null, put: async (k, v) => { files.set(k, v); } } };
+  const jobs = [];
   const call = (path, { method = 'GET', body, token } = {}) => worker.fetch(new Request(`http://x/api${path}`, {
     method, headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined,
-  }), env);
-  const { links } = await (await call('/setup', { method: 'POST', body: { trip: { name: 'T', dest: 'Lissabon' }, members: [{ key: 'A', name: 'A', role: 'admin' }], places: [{ title: 'Alfama' }] } })).json();
-  const token = links[0].token;
-  const get = async () => (await (await call('/trip', { token })).json()).places[0];
-  const { id } = await get();
-  const patch = async (body, path = `/places/${id}`) => { assert.equal((await call(path, { method: 'PATCH', token, body })).status, 200); return get(); };
+  }), env, { waitUntil: (p) => jobs.push(p) });
+  const real = globalThis.fetch;
+  const asked = [];
+  let down = false;
+  const nom = (name, lat, lon, x = {}) => ({ name, lat: String(lat), lon: String(lon), category: 'tourism', place_rank: 30, display_name: `${name}, Lisbon`, boundingbox: ['38.6914', '38.7968', '-9.2298', '-9.0863'], ...x });
+  globalThis.fetch = async (u) => {
+    const url = new URL(u);
+    if (down) return new Response('', { status: 429 });
+    const q = url.searchParams.get('q'); asked.push(q);
+    return Response.json(q === 'Lissabon' ? [nom('Lisbon', 38.7078, -9.1366)] : /^Torre de/.test(q) ? [nom('Torre de Belém', 38.6916, -9.216)] : []);
+  };
+  try {
+    const { links } = await (await call('/setup', { method: 'POST', body: { trip: { name: 'T', dest: 'Lissabon' }, members: [{ key: 'A', name: 'A', role: 'admin' }], places: [{ title: 'Torre de Belém' }] } })).json();
+    const token = links[0].token;
+    const get = async () => (await call('/trip', { token })).json();
+    assert.equal((await get()).locating, true);
+    await Promise.all(jobs);
+    let s = await get();
+    assert.equal(s.locating, undefined);
+    assert.deepEqual([s.places[0].lat, s.places[0].approx], [38.6916, false]);
+    assert.deepEqual(s.trip.region.box, [-9.2298, 38.6914, -9.0863, 38.7968]);
+    assert.deepEqual(asked, ['Lissabon', 'Torre de Belém, Lissabon']);
 
-  assert.equal((await get()).geoTried, false);
-  assert.equal((await patch({ geoTried: true })).geoTried, true);
-  assert.equal((await patch({ title: 'Alfama', area: '' })).geoTried, true);
-  assert.equal((await patch({ title: 'Alfama Viertel' })).geoTried, false);
-  await patch({ geoTried: true });
-  assert.equal((await patch({ dest: 'Porto' }, '/trip')).geoTried, false);
-  let p = await patch({ lat: 38.71, lng: -9.13, approx: true, auto: true });
-  assert.deepEqual([p.lat, p.approx, p.geoTried], [38.71, true, true]);
-  p = await patch({ lat: 1, lng: 1, auto: true });
-  assert.equal(p.lat, 38.71);
-  p = await patch({ lat: 38.72, lng: -9.14 });
-  assert.deepEqual([p.lat, p.approx], [38.72, false]);
+    // Unauffindbares nur einmal, nach Umbenennen wieder
+    const { id } = await (await call('/places', { method: 'POST', token, body: { title: 'Irgendwas Schönes' } })).json();
+    const trip = { id: s.trip.id, dest: 'Lissabon', region: JSON.stringify({ ...s.trip.region, dest: 'Lissabon' }) };
+    assert.equal((await locatePlaces(env, trip, { gap: 0 })).found, 0);
+    assert.equal((await get()).locating, undefined);
+    await call(`/places/${id}`, { method: 'PATCH', token, body: { title: 'Torre de Belém' } });
+    assert.equal((await locatePlaces(env, trip, { gap: 0 })).found, 1);
+    // von Hand geht immer
+    await call(`/places/${id}`, { method: 'PATCH', token, body: { lat: 1, lng: 2 } });
+    assert.equal((await get()).places.find((p) => p.id === id).lat, 1);
+
+    // Dienst gestört: nichts als erledigt markieren, zehn Minuten Ruhe
+    await call('/places', { method: 'POST', token, body: { title: 'Noch ein Ort' } });
+    down = true;
+    assert.match((await locatePlaces(env, trip, { gap: 0 })).error, /429/);
+    assert.equal((await locatePlaces(env, trip, { gap: 0 })).busy, true);
+    assert.equal((await get()).locating, true);
+    await Promise.all(jobs);
+  } finally { globalThis.fetch = real; }
 });

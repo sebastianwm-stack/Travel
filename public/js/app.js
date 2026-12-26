@@ -7,7 +7,6 @@ import { viewToday, viewIdeas, viewInfos, mountView } from './views.js';
 import { viewPlan, mountPlan } from './plan.js';
 import { themeFor, skylineSVG } from './themes.js';
 import { autoFill } from './images.js';
-import { fillLocations } from './locate.js';
 import { maybeTour } from './tour.js';
 import './sheets.js';
 
@@ -287,16 +286,17 @@ async function googleFill() {
 }
 actions.googleFill = googleFill;
 
-// Orte, die nur einen Namen haben, auf der Karte finden (locate.js)
-async function locateLater() {
-  await new Promise((r) => setTimeout(r, 800));
-  const n = await fillLocations();
+// Der Server schlägt Orte ohne Lage nach (server/geo.js). Kommt beim Auffrischen etwas dazu, kurz Bescheid geben.
+let unplaced = { trip: null, ids: new Set() };
+onChange(() => {
+  const now = new Map(S.data.places.map((p) => [p.id, Number.isFinite(p.lat)]));
+  const n = unplaced.trip === trip().id && !sheetOpen() ? [...unplaced.ids].filter((id) => now.get(id)).length : 0;
+  unplaced = { trip: trip().id, ids: new Set([...now].filter(([, ok]) => !ok).map(([id]) => id)) };
   if (n) toast(`${n === 1 ? '1 Ort' : `${n} Orte`} auf der Karte gefunden`, 4000);
-}
+});
 
-async function fillImagesLater() {
+function fillImagesLater() {
   setTimeout(googleFill, 1200);
-  await locateLater().catch(() => {}); // mit Lage findet die Bildsuche die besseren Bilder
   // Wikipedia nur für Orte, zu denen Google kein Foto hat (oder ohne Google)
   const missing = S.data.places.filter((p) => !p.image && !p.imageTried && !p.g?.photo && (!trip().google || p.gTried));
   if (!missing.length) return;
@@ -306,7 +306,7 @@ async function fillImagesLater() {
 }
 
 // Regelmäßig auffrischen, solange die App sichtbar ist
-setInterval(() => { if (document.visibilityState === 'visible' && S.data && !sheetOpen() && document.getElementById('story').hidden && document.getElementById('tour').hidden) refresh().catch(() => {}); }, 30000);
+setInterval(() => { if (document.visibilityState === 'visible' && S.data && !sheetOpen() && document.getElementById('story').hidden && document.getElementById('tour').hidden) { refresh().catch(() => {}); if (!document.activeElement?.matches('input, textarea')) checkVersion(); } }, 30000);
 let loadedVersion = null;
 async function checkVersion() {
   try {

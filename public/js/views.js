@@ -416,7 +416,7 @@ register({
       const q = input.value.trim();
       if (q.length < 2) { box.innerHTML = ''; return; }
       timer = setTimeout(async () => {
-        try { results = await searchPlaces(q, await near); } catch { results = []; }
+        try { results = await searchPlaces(q, await near); } catch { box.innerHTML = '<p class="hint">Die Ortssuche ist gerade nicht erreichbar.</p>'; return; }
         box.innerHTML = results.map((r, i) => `<button class="res" data-i="${i}">${ICON.bed}<span><b>${esc(r.title)}</b><small>${esc(r.address || r.area)}</small></span></button>`).join('') || '<p class="hint">Nichts gefunden.</p>';
       }, 280);
     });

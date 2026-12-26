@@ -9,4 +9,5 @@
 - Texte auf Deutsch, kurz und freundlich, keine KI-Floskeln, keine Gedankenstriche, gerade Anführungszeichen. Design: Sticker-Board (siehe Kopf von `public/style.css`), Farben der Ziele in `public/js/themes.js`.
 - Die App soll Spaß machen: Stories, Swipen, Karte. Keine Aufgaben- oder Packlisten wieder einbauen (ausdrücklicher Wunsch).
 - Bilder für Orte sucht der Browser (`public/js/images.js`, Wikipedia und Commons), weil Wikimedia gemeinsam genutzte Server-Adressen drosselt. Karte: MapLibre mit Vektorkacheln von OpenFreeMap, Stil in `public/js/mapstyle.js` (CARTO verlangt inzwischen einen Schlüssel).
+- Lage von Orten: Beim Tippen sucht der Browser über Photon (`public/js/search.js`, Ersatz `/api/search`). Orte ohne Koordinaten schlägt der Server beim Abruf der Reise über Nominatim nach (`server/geo.js`, Regeln für sichere Treffer in `public/js/geo.js`). Nominatim nie für die Suche beim Tippen verwenden, höchstens 1 Anfrage pro Sekunde, Antworten zwischenspeichern: https://operations.osmfoundation.org/policies/nominatim/
 - Secret `VAPID_PRIVATE_JWK` liegt beim Worker, nicht im Repo.
