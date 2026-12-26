@@ -235,7 +235,7 @@ function assistantBlock() {
 }
 function showAiKey(name, token) {
   const url = `${location.origin}/mcp`;
-  const msg = `Richte bitte einen Custom Connector ein. Name: Reisebande ${trip().dest}. Es ist ein MCP-Server mit Streamable HTTP unter ${url}. Anmeldung mit dem Header "Authorization: Bearer <Schlüssel>". Frag mich über deine sichere Eingabe nach dem Schlüssel, nicht hier im Chat. Ruf danach zum Test reise_ansehen auf und nutz ab jetzt nur noch diesen Connector statt des Browsers.`;
+  const msg = `Richte bitte einen Custom Connector ein. Name: Reisebande ${trip().dest}. Es ist ein MCP-Server mit Streamable HTTP unter ${url}. Anmeldung mit dem Header "Authorization: Bearer <Schlüssel>". Schick bei jeder Anfrage auch den Header "User-Agent: Reisebande-Connector/1.0" mit, sonst blockt Cloudflare manche Programme mit 403. Frag mich über deine sichere Eingabe nach dem Schlüssel, nicht hier im Chat. Ruf danach zum Test reise_ansehen auf und nutz ab jetzt nur noch diesen Connector statt des Browsers.`;
   const sheet = openSheet(`<div class="sh-head"><h2>${esc(name)} verbinden</h2><button class="icon" data-close aria-label="Schließen">${ICON.close}</button></div>
     <p class="hint">1. Diesen Text ${esc(name)} in den Chat schicken.</p>
     <button class="btn primary wide" data-copy="msg">${ICON.link}Text kopieren</button>
