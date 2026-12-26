@@ -12,7 +12,7 @@ function saveNopes(set) { try { localStorage.setItem(nopeKey(), JSON.stringify([
 // Noch nicht bewertete Ideen: ohne Tag, ohne mein Herz, nicht weggewischt
 // Auf der Karte ohne Links (z. B. "Weitere Filiale: https://…"), die stehen vollständig im Ort-Fenster
 // Neben der Kurzinfo nur Notizen von Leuten aus der Gruppe ("Anni: …"), keine Stichworte wie "Thai"
-const showNote = (p) => { const n = cardNote(p.note); return Boolean(n) && (!p.blurb || /^[A-ZÄÖÜ][\wäöüß]+: /.test(n)); };
+const showNote = (p) => { const n = cardNote(p.note); return Boolean(n) && (!p.blurb || S.data.members.some((m) => n.startsWith(`${m.name}: `))); };
 const cardNote = (n) => String(n || '').split('\n').filter((l) => !/^Weitere Filiale/.test(l)).join(' ').replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim();
 
 export function deck() {
@@ -27,18 +27,19 @@ function cardHTML(p, depth) {
   const c = CATS[p.cat] || CATS.Sehen;
   const hs = heartsOf(p.id);
   const by = member(p.createdBy);
+  const talk = commentsOf(`place:${p.id}`).filter((c) => !c.ai); // Kommentare von KI-Assistenten nur im Ort-Fenster
   return `<article class="swcard" data-id="${p.id}" style="--bg:${c.bg};--fg:${c.fg};--d:${depth}" ${depth === 0 ? 'tabindex="0"' : 'aria-hidden="true"'}>
     <div class="sw-top with-ph">
       ${photo(p, 'sw-ph')}
       <span class="st big" style="background:var(--fg);color:var(--bg)">${esc(p.cat)}</span>
     </div>
     <div class="sw-title"><h2>${esc(p.title)}</h2>${areaOf(p) ? `<p>${esc(areaOf(p))}</p>` : ''}
-      <a class="gm" href="${mapsUrl(p)}" target="_blank" rel="noopener" data-stop>In Google Maps ansehen →</a></div>
+      <div class="sw-g">${p.g?.rating ? `<span>★ ${String(p.g.rating).replace('.', ',')}</span>` : ''}<a class="gm" href="${mapsUrl(p)}" target="_blank" rel="noopener" data-stop>In Google Maps ansehen →</a></div></div>
     <div class="sw-body">
       ${blurbHTML(p)}
-      ${showNote(p) ? `<p class="note">${esc(cardNote(p.note))}</p>` : ''}
-      ${commentsOf(`place:${p.id}`).slice(-2).map((c) => `<p class="sw-cmt"><b>${esc(member(c.by)?.name || '')}:</b> ${esc(c.body || 'hat ein Foto geteilt')}</p>`).join('')}
-      ${!p.note && !p.blurb && !commentsOf(`place:${p.id}`).length ? '<p class="hint">Noch keine Notiz. Über die Sprechblase unten kannst du eine schreiben.</p>' : ''}
+      ${showNote(p) ? `<p class="note"><span class="cl2">${esc(cardNote(p.note))}</span></p>` : ''}
+      ${talk.slice(-2).map((c) => `<p class="sw-cmt"><span class="cl2"><b>${esc(member(c.by)?.name || 'Ehemalig')}:</b> ${esc(c.body || 'hat ein Foto geteilt')}</span></p>`).join('')}
+      ${!p.note && !p.blurb && !talk.length ? '<p class="hint">Noch keine Notiz. Über die Sprechblase unten kannst du eine schreiben.</p>' : ''}
       ${hs.length ? `<p class="who">${hs.map((m) => avatar(m)).join('')} ${hs.map((m) => esc(m.name)).join(', ')} ${hs.length === 1 ? 'will' : 'wollen'} hin</p>`
         : by && p.source !== 'import' ? `<p class="who">${avatar(by)} von ${esc(by.name)}</p>` : ''}
     </div>

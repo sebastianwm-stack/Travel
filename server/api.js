@@ -269,7 +269,7 @@ export async function handleApi(request, env, url, ctx) {
       ...(isAdmin ? { assistants: s.assistants.map(publicMember) } : {}),
       places: s.places.map((p) => placeOut(p, Boolean(googleKey(env, trip)), s.assistants)),
       hearts: s.hearts.map((h) => [h.place_id, h.member_id]),
-      comments: s.comments.map((c) => ({ id: c.id, target: c.target, by: c.member_id, body: c.body, file: c.file_id, at: c.created_at })),
+      comments: s.comments.map((c) => ({ id: c.id, target: c.target, by: c.member_id, body: c.body, file: c.file_id, at: c.created_at, ai: s.assistants.find((a) => a.id === c.member_id)?.name })),
       items: s.items.map(itemOut),
       files: Object.fromEntries(s.files.map((f) => [f.id, { name: f.name, type: f.type, size: f.size, by: f.member_id }])),
     });

@@ -655,9 +655,11 @@ test('MCP: Assistent trägt Orte ein, ist aber kein Mitglied, und sein Schlüsse
 
   // Bewertung: landet als Urteil und Kurzinfo auf den Karten, ganz oder gar nicht
   const rate = (...bewertungen) => tool('orte_bewerten', { bewertungen });
-  const good = { id, urteil: 'lohnt_sich', kurzinfo: 'Schöner Blick über den Fluss – am besten früh hin' };
+  const good = { id, urteil: 'lohnt_sich', kurzinfo: 'Schöner Blick über den Fluss – am besten früh hin.' };
   assert.match((await rate(good, { ...good, urteil: 'super' })).error, /urteil/);
   assert.match((await rate(good, { ...good, kurzinfo: 'x'.repeat(141) })).error, /141/);
+  assert.match((await rate(good, { ...good, kurzinfo: 'Gelobt wird der Blick, kritisiert werden die' })).error, /Satz/);
+  assert.match((await rate(good, { ...good, kurzinfo: '4,6 Sterne aus 100 Bewertungen, Blick top.' })).error, /Sterne/);
   assert.match((await rate(good, { ...good, id: 'gibtsnicht' })).error, /id/);
   const card = async () => (await (await handle('/api/trip', { token: admin })).json()).places.find((p) => p.id === id);
   assert.equal((await card()).blurb, null, 'nichts halb gespeichert');

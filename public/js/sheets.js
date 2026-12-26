@@ -25,7 +25,7 @@ function commentHTML(c) {
   const f = c.file && S.data.files[c.file];
   const isImg = f && f.type.startsWith('image/');
   const mine = c.by === me().id || me().role === 'admin';
-  return `<div class="cmt">${avatar(m)}<div class="cmt-b"><div class="cmt-h"><b>${esc(m?.name || 'Ehemalig')}</b><span>${ago(c.at)}</span>
+  return `<div class="cmt">${avatar(m)}<div class="cmt-b"><div class="cmt-h"><b>${esc(m?.name || (c.ai ? `${c.ai} (KI)` : 'Ehemalig'))}</b><span>${ago(c.at)}</span>
     ${mine ? `<button class="x" data-del-comment="${c.id}" aria-label="Löschen">${ICON.trash}</button>` : ''}</div>
     ${c.body ? `<p>${linkify(c.body)}</p>` : ''}
     ${f ? (isImg ? `<img class="thumb" data-file="${c.file}" alt="${esc(f.name)}">` : `<button class="filelink" data-open-file="${c.file}">${ICON.doc}${esc(f.name)}</button>`) : ''}

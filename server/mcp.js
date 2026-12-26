@@ -17,7 +17,7 @@ const text = (description) => ({ type: 'string', description });
 const ORT = {
   gegend: text('Viertel oder Straße, z. B. "Soho"'),
   art: { type: 'string', enum: CATS, description: 'Art des Orts' },
-  notiz: text('Kurze Notiz für die Gruppe'),
+  notiz: text('Kurzer praktischer Hinweis für die Gruppe, z. B. "Montags zu". Keine Adresse (gehört in gegend) und keine Bewertung (gehört in orte_bewerten)'),
   lat: { type: 'number', description: 'Breitengrad, nur wenn sicher bekannt, sonst weglassen (wird nachgeschlagen)' },
   lng: { type: 'number', description: 'Längengrad' },
   tag: text('Reisetag als JJJJ-MM-TT. Leer: zurück zu den Ideen'),
@@ -54,7 +54,7 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: { bewertungen: { type: 'array', minItems: 1, maxItems: MAX, items: { type: 'object', properties: {
       id: text('id aus reise_ansehen'),
       urteil: { type: 'string', enum: Object.keys(URTEIL), description: 'Auf der Karte: "Lohnt sich", "Wenn es passt" oder "Eher nicht"' },
-      kurzinfo: { type: 'string', maxLength: KURZ, description: `Ein bis zwei kurze Sätze auf Deutsch, höchstens ${KURZ} Zeichen, das Wichtigste zuerst: was es ist und warum (nicht) hingehen` },
+      kurzinfo: { type: 'string', maxLength: KURZ, description: `Ein bis zwei kurze Sätze auf Deutsch, höchstens ${KURZ} Zeichen, das Wichtigste zuerst: was es ist und warum (nicht) hingehen. Selbst kürzen, nicht abschneiden. Ohne Sterne, Zahl der Bewertungen, Adresse und Quelle, die zeigt die App schon. Beispiel: "360-Grad-Blick über die Stadt. Aussicht und Bar sind teuer."` },
     }, required: ['id', 'urteil', 'kurzinfo'], additionalProperties: false } } }, required: ['bewertungen'], additionalProperties: false },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
   },
@@ -149,7 +149,9 @@ async function run(name, a, api) {
     const list = l.map((x, i) => {
       const p = find(t, x?.id), k = typeof x.kurzinfo === 'string' ? x.kurzinfo.trim() : '';
       if (!Object.hasOwn(URTEIL, x.urteil)) throw new Bad(`Eintrag ${i + 1}: urteil muss eins davon sein: ${Object.keys(URTEIL).join(', ')}`);
-      if (k.length < 10 || k.length > KURZ) throw new Bad(`Eintrag ${i + 1} (${p.title}): kurzinfo braucht 10 bis ${KURZ} Zeichen, hat aber ${k.length}. Es wurde noch nichts gespeichert.`);
+      if (k.length < 40 || k.length > KURZ) throw new Bad(`Eintrag ${i + 1} (${p.title}): kurzinfo braucht 40 bis ${KURZ} Zeichen, hat aber ${k.length}. Sie soll sagen, was den Ort ausmacht, nicht nur Art und Gegend wiederholen. Es wurde noch nichts gespeichert.`);
+      if (!/[.!?]$/.test(k)) throw new Bad(`Eintrag ${i + 1} (${p.title}): kurzinfo muss mit einem ganzen Satz enden, bitte kürzer formulieren statt abschneiden. Es wurde noch nichts gespeichert.`);
+      if (/\d[,.]\d (von 5 )?Sterne|^Adresse:/i.test(k)) throw new Bad(`Eintrag ${i + 1} (${p.title}): kurzinfo bitte ohne Sterne und Adresse, die zeigt die App schon. Es wurde noch nichts gespeichert.`);
       return { id: p.id, text: k, verdict: URTEIL[x.urteil] };
     });
     await api('POST', '/blurbs', { list });

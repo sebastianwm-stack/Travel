@@ -373,9 +373,10 @@ details.edit .form { margin-top: 10px; }
 .sw-top h2 { font-size: clamp(30px, 9vw, 40px); line-height: 1; letter-spacing: -0.035em; overflow-wrap: anywhere; }
 .sw-top p { font-weight: 650; opacity: .85; }
 .sw-body { padding: 16px 20px 20px; display: grid; gap: 10px; }
-.sw-body .note { margin: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.sw-body .note { margin: 0; }
+/* eigene Hülle ohne Innenabstand, sonst schaut auf dem iPhone eine halbe Zeile heraus */
+.cl2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .sw-body .blurb { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
-.sw-body .sw-cmt { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .sw-body .who { display: flex; gap: 8px; align-items: center; color: var(--mute); font-weight: 650; font-size: 14px; }
 .stamp { position: absolute; top: 26px; font-weight: 800; font-size: 22px; padding: 6px 12px; border: 3px solid; border-radius: 12px; opacity: 0; transition: opacity .1s; background: var(--card); }
 .stamp.yes { left: 20px; color: #0E6B47; transform: rotate(-12deg); }
@@ -441,7 +442,8 @@ img.ph { display: block; object-fit: cover; background: var(--soft); }
 .sh-ph figcaption { position: absolute; right: 10px; bottom: 8px; font-size: 11px; background: rgba(22,22,22,.6); color: #fff; padding: 3px 8px; border-radius: 8px; }
 .sh-ph figcaption a { color: #fff; text-decoration: none; }
 
-.sw-title .gm { justify-self: start; margin-top: 4px; font-weight: 750; font-size: 14px; color: var(--cobalt); text-decoration: none; min-height: 32px; display: inline-flex; align-items: center; }
+.sw-g { display: flex; align-items: center; gap: 10px; margin-top: 4px; font-size: 14px; font-weight: 750; }
+.sw-title .gm { font-weight: 750; font-size: 14px; color: var(--cobalt); text-decoration: none; min-height: 32px; display: inline-flex; align-items: center; }
 
 /* Collage auf der Titelseite einer Story */
 .collage { position: absolute; left: 0; right: 0; top: 0; height: 56%; display: grid; gap: 3px; grid-template-columns: 1fr 1fr; }
