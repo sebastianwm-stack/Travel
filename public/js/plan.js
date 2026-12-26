@@ -4,7 +4,7 @@
 import { esc, ICON, fmtLong, toast, openSheet, weekday, dayNum, monthName } from './ui.js';
 import { S, frame, trip, stopsOf, pool, defaultDay, heartsOf, commentsOf, place, mutate, SLOTS, SLOT_LABEL, slotOf, whenLabel, localPlace } from './state.js';
 import { api } from './api.js';
-import { dayChips, stopCard, sticker, avatars, empty, register, routeUrl, areaOf, photo } from './components.js';
+import { dayChips, stopCard, sticker, avatars, empty, register, routeUrl, areaOf, photo, blurbHTML } from './components.js';
 import { thread, mountThread, openPlace, keepOpen } from './sheets.js';
 import { loadMapLib, baseMap, addPin, addRoute, addHome, hasCoords, declutter, hotspot, NEAR } from './map.js';
 import { routerFor } from './transit/index.js';
@@ -171,7 +171,8 @@ function rowCard(p) {
   return `<article class="row-card ${p.booked ? 'booked' : ''}" data-act="openPlace" data-id="${p.id}" tabindex="0">
     <div class="rc-ph">${photo(p)}</div>
     <div class="rc-main"><b>${esc(p.title)}</b><span class="ar">${esc([p.time, areaOf(p)].filter(Boolean).join(' · '))}</span>
-      <span class="rc-ft">${sticker(p.cat, 'sm')}${p.booked ? '<span class="okmini">gebucht</span>' : ''}${avatars(hs, 'xs')}</span></div>
+      <span class="rc-ft">${sticker(p.cat, 'sm')}${p.booked ? '<span class="okmini">gebucht</span>' : ''}${avatars(hs, 'xs')}</span>
+      ${blurbHTML(p, 'one')}</div>
     <button class="drag-h" data-drag="${p.id}" data-stop aria-label="${esc(p.title)} verschieben" title="Ziehen zum Verschieben">${GRIP}</button>
   </article>`;
 }

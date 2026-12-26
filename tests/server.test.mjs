@@ -653,6 +653,20 @@ test('MCP: Assistent trägt Orte ein, ist aber kein Mitglied, und sein Schlüsse
   assert.match((await tool('ort_aendern', { id, abschnitt: 'mittag' })).error, /tag/);
   assert.match((await tool('ort_entfernen', { id: 'gibtsnicht' })).error, /id/);
 
+  // Bewertung: landet als Urteil und Kurzinfo auf den Karten, ganz oder gar nicht
+  const rate = (...bewertungen) => tool('orte_bewerten', { bewertungen });
+  const good = { id, urteil: 'lohnt_sich', kurzinfo: 'Schöner Blick über den Fluss – am besten früh hin' };
+  assert.match((await rate(good, { ...good, urteil: 'super' })).error, /urteil/);
+  assert.match((await rate(good, { ...good, kurzinfo: 'x'.repeat(141) })).error, /141/);
+  assert.match((await rate(good, { ...good, id: 'gibtsnicht' })).error, /id/);
+  const card = async () => (await (await handle('/api/trip', { token: admin })).json()).places.find((p) => p.id === id);
+  assert.equal((await card()).blurb, null, 'nichts halb gespeichert');
+  assert.equal((await rate(good)).bewertet, 1);
+  const rated = await card();
+  assert.deepEqual([rated.blurb, rated.blurbV, rated.blurbBy, rated.note], ['Schöner Blick über den Fluss, am besten früh hin.', 'top', 'Robo', 'Früh hin']);
+  assert.deepEqual((await tool('reise_ansehen')).orte.find((o) => o.id === id).bewertung, { urteil: 'lohnt_sich', kurzinfo: rated.blurb, von: 'Robo' });
+  assert.equal((await handle('/api/blurbs', { method: 'POST', token: admin, body: { list: [{ id, text: 'x', verdict: 'top' }] } })).status, 403);
+
   // Für die Bande unsichtbar: kein Mitglied, kein Herz, auch wenn eins in der Datenbank steht
   await env.DB.prepare('INSERT INTO hearts (place_id, member_id) VALUES (?, ?)').bind(id, aid).run();
   const t = await (await handle('/api/trip', { token: admin })).json();

@@ -6,7 +6,7 @@ import { suggestPlan, draftPlan, SLOTS } from './plan.js';
 import { routerFor, ttOf } from '../public/js/transit/index.js';
 import { frameOf } from '../public/js/frame.js';
 import { weatherFor, wetDays, weatherLoc } from './weather.js';
-import { writeBlurbs } from './blurbs.js';
+import { writeBlurbs, cleanBlurb } from './blurbs.js';
 import { googleKey, validKeyFormat, testKey, fillPlaces, photoResponse, searchGoogle } from './google.js';
 import { syncTrip, resolveUrl, importList, parseList, listIdFromUrl } from './maps.js';
 import { locatePlaces, needsLocate, regionOut, searchExact } from './geo.js';
@@ -71,12 +71,13 @@ function tripOut(trip) {
 
 // google: ohne Schlüssel gehen keine Google-Daten an die App (Fotos laden dann nicht, Öffnungszeiten veralten).
 // Sie bleiben gespeichert und sind mit einem neuen Schlüssel sofort wieder da.
-function placeOut(p, google) {
+function placeOut(p, google, assistants = []) {
   return {
     id: p.id, title: p.title, area: p.area, cat: p.cat, note: p.note, lat: p.lat, lng: p.lng, approx: !!p.approx,
     slot: p.slot || null, url: p.url, image: p.image, imageCredit: safeJSON(p.image_credit || 'null', null), imageTried: !!p.image_tried, source: p.source, day: p.day, time: p.time, ord: p.ord, booked: !!p.booked, hours: p.hours,
     createdBy: p.created_by, createdAt: p.created_at, updatedAt: p.updated_at,
     g: google ? gOut(p) : null, gTried: !!p.gtried, blurb: p.blurb || null, blurbV: p.blurb_v || null,
+    blurbBy: (p.blurb_by && assistants.find((a) => a.id === p.blurb_by)?.name) || null,
   };
 }
 function gOut(p) {
@@ -266,7 +267,7 @@ export async function handleApi(request, env, url, ctx) {
       me: publicMember(me), trip: tripOut(trip),
       members: s.members.map(publicMember),
       ...(isAdmin ? { assistants: s.assistants.map(publicMember) } : {}),
-      places: s.places.map((p) => placeOut(p, Boolean(googleKey(env, trip)))),
+      places: s.places.map((p) => placeOut(p, Boolean(googleKey(env, trip)), s.assistants)),
       hearts: s.hearts.map((h) => [h.place_id, h.member_id]),
       comments: s.comments.map((c) => ({ id: c.id, target: c.target, by: c.member_id, body: c.body, file: c.file_id, at: c.created_at })),
       items: s.items.map(itemOut),
@@ -303,6 +304,15 @@ export async function handleApi(request, env, url, ctx) {
     return json({ ok: true });
   }
 
+  // --- Bewertungen von Assistenten: Urteil und Kurzinfo, stehen direkt auf den Karten ---
+  if (path === '/blurbs' && method === 'POST') {
+    if (me.role !== 'assistant') return fail(403, 'Das ist nur für KI-Assistenten.');
+    const { list } = await body(request);
+    if (!Array.isArray(list) || !list.length || list.length > 40) return fail(400, 'Bitte 1 bis 40 Orte angeben.');
+    await env.DB.batch(list.map((x) => env.DB.prepare('UPDATE places SET blurb = ?, blurb_v = ?, blurb_by = ? WHERE id = ? AND trip_id = ? AND deleted = 0')
+      .bind(cleanBlurb(str(x.text, 200)), ['top', 'ok', 'meh'].includes(x.verdict) ? x.verdict : 'ok', me.id, str(x.id, 40), trip.id)));
+    return json({ ok: true });
+  }
   if (path === '/mcp-check') return json({ ok: true });
 
   if (path === '/me' && method === 'PATCH') {

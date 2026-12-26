@@ -138,4 +138,6 @@ export const MIGRATIONS = [
   ['ALTER TABLE trips ADD COLUMN region TEXT'],
   // 7: weitere Geräte derselben Person (der erste Schlüssel steht in members.token_hash)
   ['CREATE TABLE IF NOT EXISTS member_tokens (token_hash TEXT PRIMARY KEY, member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE, created_at INTEGER NOT NULL)', 'CREATE INDEX IF NOT EXISTS member_tokens_member ON member_tokens(member_id)'],
+  // 8: wer die Kurzinfo geschrieben hat (Assistent), leer: die eingebaute KI
+  ['ALTER TABLE places ADD COLUMN blurb_by TEXT'],
 ];

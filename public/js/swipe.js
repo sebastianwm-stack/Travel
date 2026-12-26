@@ -38,7 +38,7 @@ function cardHTML(p, depth) {
       ${blurbHTML(p)}
       ${showNote(p) ? `<p class="note">${esc(cardNote(p.note))}</p>` : ''}
       ${commentsOf(`place:${p.id}`).slice(-2).map((c) => `<p class="sw-cmt"><b>${esc(member(c.by)?.name || '')}:</b> ${esc(c.body || 'hat ein Foto geteilt')}</p>`).join('')}
-      ${!p.note && !commentsOf(`place:${p.id}`).length ? '<p class="hint">Noch keine Notiz. Über die Sprechblase unten kannst du eine schreiben.</p>' : ''}
+      ${!p.note && !p.blurb && !commentsOf(`place:${p.id}`).length ? '<p class="hint">Noch keine Notiz. Über die Sprechblase unten kannst du eine schreiben.</p>' : ''}
       ${hs.length ? `<p class="who">${hs.map((m) => avatar(m)).join('')} ${hs.map((m) => esc(m.name)).join(', ')} ${hs.length === 1 ? 'will' : 'wollen'} hin</p>`
         : by && p.source !== 'import' ? `<p class="who">${avatar(by)} von ${esc(by.name)}</p>` : ''}
     </div>

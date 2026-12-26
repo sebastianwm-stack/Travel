@@ -94,6 +94,7 @@ export function stopCard(p, { walkAfter = '' } = {}) {
     <div class="card-top"><span class="time">${esc(whenLabel(p))}</span>${sticker(p.cat)}</div>
     <h3 class="ti">${esc(p.title)}</h3>
     ${areaOf(p) ? `<p class="ar">${esc(areaOf(p))}</p>` : ''}
+    ${blurbHTML(p, 'one')}
     ${p.note ? `<p class="note">${esc(p.note)}</p>` : ''}
     <div class="ft">${avatars(hs)}${nc ? `<span class="cnt">${ICON.chat}${nc}</span>` : ''}
       <a class="go" href="${routeUrl(p)}" target="_blank" rel="noopener" data-stop>Route →</a></div>

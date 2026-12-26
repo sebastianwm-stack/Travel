@@ -116,7 +116,7 @@ export function openPlace(id) {
       ${p.area ? `<p class="ar">${esc(p.area)}</p>` : ''}
       ${Number.isFinite(p.lat) ? '' : `<div class="row-btns"><button class="btn sm" data-locate>${ICON.map}Lage setzen</button></div>`}
       ${googleFacts(p)}
-      ${p.blurb ? `${blurbHTML(p, 'big')}<p class="ki-src">Kurzinfo von der KI, aus Notizen${p.g ? ' und Google' : ''}. Kann danebenliegen.</p>` : ''}
+      ${p.blurb ? `${blurbHTML(p, 'big')}<p class="ki-src">${p.blurbBy ? `Bewertung von ${esc(p.blurbBy)} (KI)` : `Kurzinfo von der KI, aus Notizen${p.g ? ' und Google' : ''}`}. Kann danebenliegen.</p>` : ''}
       ${p.note ? `<p class="note big">${linkify(p.note)}</p>` : ''}
       <div class="row-btns">
         <button class="btn heartbtn ${mine ? 'on' : ''}" data-h>${mine ? ICON.heartFill : ICON.heart}${mine ? 'Gemerkt' : 'Will ich'}</button>

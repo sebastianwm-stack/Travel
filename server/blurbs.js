@@ -90,7 +90,7 @@ export async function writeBlurbs(env, { limit = 60, tripId = null, debug = null
         const it = items.find((x) => Number(x.i) === k + 1);
         const text = cleanBlurb(it?.text, p.title);
         if (text.length >= 30 && text.split(' ').length >= 7 && /[.!?…]$/.test(text)) {
-          stmts.push(env.DB.prepare('UPDATE places SET blurb = ?, blurb_v = ? WHERE id = ?').bind(text, VERDICTS.includes(it.verdict) ? it.verdict : 'ok', p.id));
+          stmts.push(env.DB.prepare('UPDATE places SET blurb = ?, blurb_v = ? WHERE id = ? AND blurb IS NULL').bind(text, VERDICTS.includes(it.verdict) ? it.verdict : 'ok', p.id));
           written++;
         } else stmts.push(env.DB.prepare('UPDATE places SET blurb_tries = blurb_tries + 1 WHERE id = ?').bind(p.id));
       });
