@@ -706,3 +706,20 @@ test('Einladung: derselbe Name legt niemanden doppelt an, ein zweites Gerät kom
   const fresh = await call(`/members/${ask.same.id}/link`, { method: 'POST', token: admin });
   assert.deepEqual(await Promise.all([first, second, fresh].map(async (x) => (await call('/trip', { token: x.token })).status)), [401, 401, 200]);
 });
+
+test('Kategorie: Google weiß es besser als der Name, bewusst Gewähltes bleibt', async () => {
+  const { catOf, betterCat } = await import('../server/google.js');
+  const { guessCat } = await import('../server/cats.js');
+  assert.equal(catOf(['taiwanese_restaurant', 'restaurant', 'food'], 'taiwanese_restaurant'), 'Essen');
+  assert.equal(catOf(['hotel', 'restaurant', 'bar'], 'hotel'), 'Sehen', 'Hotel bleibt kein Restaurant');
+  assert.equal(catOf(['tourist_attraction', 'store'], 'tourist_attraction'), 'Sehen');
+  assert.equal(catOf(['food', 'establishment'], ''), 'Essen');
+  const rest = { primaryType: 'restaurant', types: ['restaurant'] };
+  assert.equal(betterCat({ title: 'Haus Eins', cat: 'Sehen' }, rest), 'Essen');
+  assert.equal(betterCat({ title: 'Vintage Garden', cat: 'Natur' }, { primaryType: 'clothing_store' }), 'Natur', 'nicht geraten, also gewählt');
+  assert.equal(betterCat({ title: 'Garden Eins', cat: 'Natur' }, rest), 'Essen', 'nur aus dem Namen geraten');
+  assert.equal(betterCat({ title: 'Haus Eins', cat: 'Nachts' }, rest), 'Nachts');
+  assert.equal(betterCat({ title: 'Haus Eins', cat: 'Essen' }, { primaryType: 'hotel', types: ['hotel'] }), 'Essen');
+  assert.equal(guessCat('Bao Beispiel'), 'Essen');
+  assert.equal(guessCat('Vintage Garden'), 'Shopping');
+});

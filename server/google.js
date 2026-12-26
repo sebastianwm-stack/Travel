@@ -4,8 +4,10 @@
 //
 // Gespeichert wird je Ort die Google-Place-ID (darf dauerhaft gespeichert werden) und ein kleiner Auszug
 // (ginfo). Fotos holt der Server bei Bedarf und lässt sie eine Woche im Cloudflare-Cache.
+import { guessCat } from './cats.js';
+
 const API = 'https://places.googleapis.com/v1';
-const DETAIL = 'id,displayName,location,rating,userRatingCount,regularOpeningHours.weekdayDescriptions,websiteUri,googleMapsUri,photos';
+const DETAIL = 'id,displayName,location,rating,userRatingCount,regularOpeningHours.weekdayDescriptions,websiteUri,googleMapsUri,photos,types,primaryType';
 const SEARCH = 'places.id,places.displayName,places.formattedAddress,places.location,places.types,places.primaryType';
 
 export const googleKey = (env, trip) => env.GOOGLE_PLACES_KEY || trip?.gkey || null;
@@ -44,17 +46,28 @@ function similar(a, b) {
 }
 
 const CAT = [
-  [/^(restaurant|.*_restaurant|meal_takeaway|food_court|pizza|sandwich_shop|deli|diner)$/, 'Essen'],
-  [/^(cafe|coffee_shop|bakery|cafeteria|tea_house|dessert_shop|ice_cream_shop|donut_shop|bagel_shop)$/, 'Café'],
-  [/^(bar|night_club|pub|wine_bar|cocktail_bar)$/, 'Nachts'],
-  [/^(museum|art_gallery|performing_arts_theater|movie_theater|concert_hall|opera_house)$/, 'Kultur'],
-  [/^(park|garden|botanical_garden|national_park|zoo|aquarium)$/, 'Natur'],
-  [/(store|shopping_mall|market)$/, 'Shopping'],
+  [/^(restaurant|.*_restaurant|meal_takeaway|meal_delivery|food_court|pizza|sandwich_shop|deli|diner|bar_and_grill|gastropub|bistro|steak_house|food_delivery)$/, 'Essen'],
+  [/^(cafe|.*_cafe|coffee_shop|coffee_stand|coffee_roastery|bakery|cafeteria|tea_house|tea_store|dessert_shop|ice_cream_shop|donut_shop|bagel_shop|cake_shop|pastry_shop|juice_shop|confectionery|chocolate_shop)$/, 'Café'],
+  [/^(bar|night_club|pub|irish_pub|wine_bar|cocktail_bar|lounge_bar|beer_garden)$/, 'Nachts'],
+  [/^(museum|.*_museum|art_gallery|performing_arts_theater|movie_theater|concert_hall|opera_house|cultural_center|auditorium)$/, 'Kultur'],
+  [/^(park|.*_park|garden|botanical_garden|zoo|aquarium|beach)$/, 'Natur'],
+  [/(store|shopping_mall|market|shop)$/, 'Shopping'],
 ];
-const catOf = (types = [], primary = '') => {
-  for (const t of [primary, ...types].filter(Boolean)) { const hit = CAT.find(([re]) => re.test(t)); if (hit) return hit[1]; }
-  return 'Sehen';
+// Hauptart, bei der die Nebenarten in die Irre führen (Hotels haben ein Restaurant, Sehenswürdigkeiten einen Laden)
+const SIGHT = /hotel|lodging|hostel|_inn$|^inn$|attraction|landmark|historical|monument|observation|station|airport|terminal|pier|bridge|church|cathedral|plaza|amusement|theme_park|studio/;
+export const catOf = (types = [], primary = '') => {
+  const of = (t) => CAT.find(([re]) => re.test(t))?.[1];
+  if (primary && SIGHT.test(primary)) return 'Sehen';
+  return [primary, ...types].filter(Boolean).map(of).find(Boolean) || (types.includes('food') ? 'Essen' : 'Sehen');
 };
+// "Sehen" heißt meist nur, dass die App nichts Besseres wusste. Dann, oder wenn die Art nur aus dem Namen geraten war,
+// gilt Googles Einordnung. Eine bewusst gewählte Art bleibt.
+export function betterCat(p, g) {
+  const c = catOf(g.types, g.primaryType);
+  if (c === 'Sehen' || p.cat === 'Weihnachten') return p.cat;
+  if (p.cat === 'Sehen') return c;
+  return p.cat === guessCat(`${p.title} ${p.note || ''}`) && !/market$/.test(g.primaryType || '') ? c : p.cat;
+}
 
 // Suche beim Hinzufügen, wie in Google Maps
 export async function searchGoogle(env, key, q, near) {
@@ -112,7 +125,7 @@ export async function fillPlaces(env, trip, { limit = 10, ids = null } = {}) {
     await Promise.all(results.slice(i, i + 4).map(async (p) => {
       try {
         const g = await matchPlace(env, key, p, trip.dest);
-        await env.DB.prepare('UPDATE places SET gplace = ?, ginfo = ?, gtried = 1 WHERE id = ?').bind(g?.id || null, g ? JSON.stringify(ginfoOf(g)) : null, p.id).run();
+        await env.DB.prepare('UPDATE places SET gplace = ?, ginfo = ?, gtried = 1, cat = ? WHERE id = ?').bind(g?.id || null, g ? JSON.stringify(ginfoOf(g)) : null, g ? betterCat(p, g) : p.cat, p.id).run();
         done++;
       } catch (e) {
         error = e.message;
