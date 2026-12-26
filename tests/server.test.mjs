@@ -445,48 +445,47 @@ test('Für unterwegs: Kacheln decken das Gebiet aller Orte ab, Fotos aus Google 
   assert.deepEqual(ph.map((p) => p.url), ['/api/gphoto/a?v=x', 'https://upload.wikimedia.org/x.jpg']);
 });
 
-// Kurzform einer Photon-Antwort
-const pho = (name, lng, lat, p = {}) => ({ geometry: { coordinates: [lng, lat] }, properties: { name, city: 'Lisbon', country: 'Portugal', osm_key: 'tourism', osm_value: 'attraction', type: 'house', ...p } });
-const LISSABON = [
-  pho('Lissabon', 24.99, 65.59, { osm_key: 'highway', type: 'street' }),
-  pho('Lisbon', -9.1366, 38.7078, { osm_key: 'place', osm_value: 'city', type: 'city', extent: [-9.2298, 38.7968, -9.0863, 38.6914] }),
-];
+const LISSABON = { lat: 38.7078, lng: -9.1366, zoom: 12, box: [-9.2298, 38.6914, -9.0863, 38.7968] };
 
-test('Suche ohne Orte: das Reiseziel gibt die Richtung vor, ein ganzes Land zählt weiträumig', async () => {
-  const { regionFrom, searchNear } = await import('../public/js/geo.js').then(async (g) => ({ ...g, ...(await import('../public/js/locate.js')) }));
+test('Suche: Orte, sonst Unterkunft, sonst Reiseziel geben die Richtung vor; ohne Photon kein Warten', async () => {
+  const { regionOfBox } = await import('../public/js/geo.js');
+  const { searchNear } = await import('../public/js/locate.js');
   const { S } = await import('../public/js/state.js');
   const { searchPlaces } = await import('../public/js/search.js');
-  const city = regionFrom(LISSABON);
-  assert.deepEqual([city.lat, city.lng, city.zoom], [38.7078, -9.1366, 12]);
-  assert.deepEqual(city.box, [-9.2298, 38.6914, -9.0863, 38.7968]);
-  assert.equal(regionFrom([pho('Portugal', -8, 39.6, { osm_key: 'place', type: 'country', extent: [-9.5, 42.2, -6.2, 36.9] })]).zoom, 6);
-  assert.equal(regionFrom([]), null);
+  assert.deepEqual(regionOfBox(38.7078, -9.1366, [-9.2298, 38.7968, -9.0863, 38.6914]), LISSABON);
+  assert.equal(regionOfBox(39.6, -8, [-9.5, 42.2, -6.2, 36.9]).zoom, 6);
 
   const real = globalThis.fetch;
   const urls = [];
-  globalThis.fetch = async (u) => { urls.push(new URL(u)); return Response.json({ features: LISSABON }); };
+  const hit = { geometry: { coordinates: [-9.14, 38.71] }, properties: { name: 'Mercado', city: 'Lisbon', osm_key: 'amenity' } };
   try {
-    S.data = { trip: { id: 't', dest: 'Lissabon', hotel: null }, places: [{ title: 'Alfama', lat: null, lng: null }] };
-    await searchPlaces('Mercado', await searchNear());
-    assert.equal(urls.at(-1).searchParams.get('lat'), '38.7078');
-    assert.equal(urls.at(-1).searchParams.get('lon'), '-9.1366');
-    assert.equal(urls.at(-1).searchParams.get('bbox'), null);
+    S.data = { trip: { id: 't', dest: 'Lissabon', hotel: null, region: LISSABON }, places: [{ title: 'Alfama', lat: null, lng: null }] };
+    globalThis.fetch = async (u) => { urls.push(new URL(u)); return Response.json({ features: [hit] }); };
+    assert.equal((await searchPlaces('Mercado', searchNear()))[0].title, 'Mercado');
+    assert.equal(urls[0].searchParams.get('lat'), '38.7078');
+    assert.equal(urls[0].searchParams.get('bbox'), null);
     // ganzes Land: erst nur im Gebiet, ohne Treffer dann überall
     urls.length = 0;
-    globalThis.fetch = async (u) => { urls.push(new URL(u)); return Response.json({ features: urls.length > 1 ? LISSABON : [] }); };
-    assert.ok((await searchPlaces('Mercado', { lat: 39.6, lng: -8, zoom: 6, box: [-9.5, 36.9, -6.2, 42.2] })).length);
+    globalThis.fetch = async (u) => { urls.push(new URL(u)); return Response.json({ features: urls.length > 1 ? [hit] : [] }); };
+    assert.equal((await searchPlaces('Mercado', { lat: 39.6, lng: -8, zoom: 6, box: [-9.5, 36.9, -6.2, 42.2] })).length, 1);
     assert.deepEqual(urls.map((u) => u.searchParams.get('bbox')), ['-9.500,36.900,-6.200,42.200', null]);
     // Unterkunft geht vor Reiseziel, Orte gehen vor Unterkunft
     S.data.trip.hotel = { name: 'H', lat: 1, lng: 2 };
-    assert.deepEqual(await searchNear(), { lat: 1, lng: 2 });
+    assert.deepEqual(searchNear(), { lat: 1, lng: 2 });
     S.data.places.push({ title: 'X', lat: 3, lng: 4 });
-    assert.deepEqual(await searchNear(), { lat: 3, lng: 4 });
+    assert.deepEqual(searchNear(), { lat: 3, lng: 4 });
+    // nicht erreichbar: nur einmal probieren
+    urls.length = 0;
+    globalThis.fetch = async (u) => { urls.push(u); throw new TypeError('Load failed'); };
+    await assert.rejects(searchPlaces('Mercado', null));
+    await assert.rejects(searchPlaces('Mercado', null));
+    assert.equal(urls.length, 1);
   } finally { globalThis.fetch = real; S.data = null; }
 });
 
 test('Lage nachschlagen: nur sichere Treffer', async () => {
-  const { pickSure, pickAddress, addressQueries, titleQuery, regionFrom } = await import('../public/js/geo.js');
-  const region = regionFrom(LISSABON);
+  const { pickSure, pickAddress, addressQueries, titleQuery } = await import('../public/js/geo.js');
+  const region = LISSABON;
   const r = (title, lng, lat, x = {}) => ({ title, lng, lat, address: '', post: '', key: 'tourism', type: 'house', ...x });
   const pick = (title, res, area = '') => pickSure({ title, area }, res, 'Lissabon', region);
 
@@ -559,11 +558,22 @@ test('Lage nachschlagen auf dem Server: beim Abruf, einmal je Ort, bei Störung 
     await call(`/places/${id}`, { method: 'PATCH', token, body: { lat: 1, lng: 2 } });
     assert.equal((await get()).places.find((p) => p.id === id).lat, 1);
 
+    // Suche auf Knopfdruck: am Reiseziel, sonst überall, Wiederholung aus dem Speicher
+    asked.length = 0;
+    const search = async (q) => call(`/search?q=${encodeURIComponent(q)}`, { token });
+    const hits = (await (await search('torre de belem')).json()).results;
+    assert.deepEqual([hits[0].title, hits[0].lat], ['Torre de Belém', 38.6916]);
+    await search('torre de belem');
+    await search('Xyz');
+    assert.deepEqual(asked, ['Xyz, Lissabon', 'Xyz']);
+    assert.equal((await call('/search?q=abc')).status, 401);
+
     // Dienst gestört: nichts als erledigt markieren, zehn Minuten Ruhe
     await call('/places', { method: 'POST', token, body: { title: 'Noch ein Ort' } });
     down = true;
     assert.match((await locatePlaces(env, trip, { gap: 0 })).error, /429/);
     assert.equal((await locatePlaces(env, trip, { gap: 0 })).busy, true);
+    assert.equal((await search('Neu')).status, 502);
     assert.equal((await get()).locating, true);
     await Promise.all(jobs);
   } finally { globalThis.fetch = real; }

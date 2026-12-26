@@ -12,10 +12,6 @@ export function regionOfBox(lat, lng, e) {
   const span = box ? Math.max(box[2] - box[0], box[3] - box[1]) : 0;
   return { lat, lng, zoom: span > 3 ? 6 : span > 1.2 ? 9 : 12, box };
 }
-export function regionFrom(features) {
-  const f = (features || []).find((x) => ['place', 'boundary'].includes(x.properties?.osm_key));
-  return f ? regionOfBox(f.geometry.coordinates[1], f.geometry.coordinates[0], f.properties.extent) : null;
-}
 // bei mehreren Zielen ("Kopenhagen und Malmö") zählt das erste
 export const firstDest = (dest) => String(dest || '').split(/,|&|\+|\/| und /)[0].trim();
 
@@ -35,7 +31,7 @@ const inRegion = (r, g) => {
   const pad = 0.3; // Ausflugsziele am Stadtrand zählen mit
   return r.lng >= g.box[0] - pad && r.lat >= g.box[1] - pad && r.lng <= g.box[2] + pad && r.lat <= g.box[3] + pad;
 };
-const withDest = (q, dest) => (subset(words(dest), words(q)) ? q : `${q}, ${dest}`);
+export const withDest = (q, dest) => (!norm(dest) || subset(words(dest), words(q)) ? q : `${q}, ${dest}`);
 
 // Bleibt vom Titel etwas übrig, wenn man das Reiseziel weglässt?
 const named = (place, dest) => words(coreTitle(place.title), words(dest)).size > 0;

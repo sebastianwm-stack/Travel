@@ -1,51 +1,49 @@
 // Orte ohne Lage nachschlagen (und die Lage des Reiseziels). Läuft auf dem Server, sobald jemand die Reise abruft,
 // damit es nicht davon abhängt, welche App-Version oder welches Netz ein Gerät hat.
 //
-// Quelle ist Nominatim (OpenStreetMap), Photon springt ein. Nutzungsregeln von Nominatim:
-// https://operations.osmfoundation.org/policies/nominatim/ (höchstens 1 Anfrage pro Sekunde für die ganze App,
-// Antworten zwischenspeichern, nie für die Suche beim Tippen verwenden).
+// Quelle ist Nominatim (OpenStreetMap). Nutzungsregeln: https://operations.osmfoundation.org/policies/nominatim/
+// (höchstens 1 Anfrage pro Sekunde für die ganze App, Antworten zwischenspeichern, nie beim Tippen suchen,
+// nur auf ausdrücklichen Tipp oder Eingabetaste).
 // Abschalten ohne Deploy: UPDATE meta SET v = '9999999999999' WHERE k = 'geo_until'
-import { regionOfBox, regionFrom, firstDest, titleQuery, addressQueries, pickSure, pickAddress, norm } from '../public/js/geo.js';
+import { regionOfBox, firstDest, titleQuery, addressQueries, pickSure, pickAddress, withDest, norm } from '../public/js/geo.js';
 
 const UA = { 'user-agent': 'reisebande/1.0 (+https://reisebande.pages.dev)', referer: 'https://reisebande.pages.dev/' };
 const GAP = 1100, RUN = 40e3, PAUSE = 10 * 60e3, SHORT = 60e3, KEEP = 60 * 86400;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const refused = (msg) => /nominatim\S* (403|429)/.test(msg);
-async function getJSON(url, ms = 8000) {
-  const r = await fetch(url, { headers: UA, signal: AbortSignal.timeout(ms) });
+async function getJSON(url) {
+  const r = await fetch(url, { headers: UA, signal: AbortSignal.timeout(8000) });
   if (!r.ok) throw new Error(`${new URL(url).hostname} ${r.status}`);
   return r.json();
 }
-const photon = async (params, ms) => (await getJSON(`https://photon.komoot.io/api/?${new URLSearchParams({ limit: '8', lang: 'en', ...params })}`, ms)).features || [];
-const fromPhoton = (f) => {
-  const p = f.properties;
-  return { title: p.name || '', address: [p.housenumber, p.street, p.locality, p.district, p.city, p.county].filter(Boolean).join(', '), post: p.postcode || '', key: p.osm_key, type: p.type, lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0] };
+const fromNominatim = (x) => {
+  const a = x.address || {};
+  return {
+    title: x.name || '', address: x.display_name || '', post: a.postcode || '', key: x.category, value: x.type, type: x.place_rank >= 30 ? 'house' : 'area',
+    lat: Number(x.lat), lng: Number(x.lon), box: x.boundingbox?.map(Number),
+    street: a.road || '', num: a.house_number || '', area: a.neighbourhood || a.suburb || a.quarter || a.city_district || '', city: a.city || a.town || a.village || a.municipality || '',
+  };
 };
-const fromNominatim = (x) => ({ title: x.name || '', address: x.display_name || '', post: '', key: x.category, type: x.place_rank >= 30 ? 'house' : 'area', lat: Number(x.lat), lng: Number(x.lon), box: x.boundingbox?.map(Number) });
+
+// Platz in der Warteschlange: höchstens eine Anfrage pro `gap`, über alle Geräte und Läufe hinweg
+async function turn(env, gap) {
+  const now = Date.now();
+  const { v } = await env.DB.prepare("INSERT INTO meta (k, v) VALUES ('geo_next', ?) ON CONFLICT(k) DO UPDATE SET v = MAX(CAST(meta.v AS INTEGER), ?) + ? RETURNING v").bind(String(now + gap), now, gap).first();
+  const wait = Number(v) - gap - now;
+  if (wait > 0) await sleep(Math.min(wait, 15e3));
+}
 
 // Eine Anfrage, mit Abstand zur vorigen und Zwischenspeicher
 function lookup(env, gap) {
-  let last = 0;
   return async (q, near) => {
-    const ck = `geo:${norm(q)}`;
+    const ck = `geo2:${norm(q)}`;
     try { const hit = JSON.parse(await env.FILES.get(ck, 'text')); if (hit) return hit; } catch { /* neu holen */ }
-    const wait = last + gap - Date.now();
-    if (last && wait > 0) await sleep(wait);
-    last = Date.now();
-    let out;
-    const url = `https://nominatim.openstreetmap.org/search?${new URLSearchParams({ q, format: 'jsonv2', limit: '6', 'accept-language': 'en' })}`;
-    try {
-      // kurzer Aussetzer: einmal nachfassen, bei Sperre oder Drosselung nicht
-      const res = await getJSON(url).catch(async (e) => { if (refused(e.message)) throw e; await sleep(gap * 2); last = Date.now(); return getJSON(url); });
-      out = res.map(fromNominatim);
-    }
-    catch (e) {
-      try {
-        const f = await photon({ q, ...(near ? { lat: near.lat, lon: near.lng } : {}) });
-        out = f.map((x) => ({ ...fromPhoton(x), ...(near ? {} : { region: regionFrom([x]) }) }));
-      } catch (e2) { throw new Error(`${e.message}; ${e2.message}`); }
-    }
+    const url = `https://nominatim.openstreetmap.org/search?${new URLSearchParams({ q, format: 'jsonv2', limit: '8', addressdetails: '1', 'accept-language': 'en', ...(near?.box ? { viewbox: near.box.join(',') } : {}) })}`;
+    await turn(env, gap);
+    // kurzer Aussetzer: einmal nachfassen, bei Sperre oder Drosselung nicht
+    const res = await getJSON(url).catch(async (e) => { if (refused(e.message)) throw e; await sleep(gap); await turn(env, gap); return getJSON(url); });
+    const out = res.map(fromNominatim);
     try { await env.FILES.put(ck, JSON.stringify(out), { expirationTtl: KEEP }); } catch { /* egal */ }
     return out;
   };
@@ -67,8 +65,8 @@ export async function locatePlaces(env, trip, { limit = 8, gap = GAP } = {}) {
     const find = lookup(env, gap);
     let region = regionOut(trip);
     if (!region) {
-      const r = (await find(firstDest(trip.dest))).find((x) => x.region || x.box);
-      region = r ? r.region || regionOfBox(r.lat, r.lng, [r.box[2], r.box[0], r.box[3], r.box[1]]) : null;
+      const r = (await find(firstDest(trip.dest))).find((x) => x.box);
+      region = r ? regionOfBox(r.lat, r.lng, [r.box[2], r.box[0], r.box[3], r.box[1]]) : null;
       if (region) await env.DB.prepare('UPDATE trips SET region = ? WHERE id = ? AND dest = ?').bind(JSON.stringify({ ...region, dest: trip.dest }), trip.id, trip.dest).run();
     }
     const { results } = await env.DB.prepare('SELECT id, title, area FROM places WHERE trip_id = ? AND deleted = 0 AND lat IS NULL AND geo_tried = 0 ORDER BY created_at LIMIT ?').bind(trip.id, limit).all();
@@ -92,5 +90,11 @@ export async function locatePlaces(env, trip, { limit = 8, gap = GAP } = {}) {
   }
 }
 
-// Suche beim Tippen, falls ein Gerät Photon nicht direkt erreicht
-export const photonSearch = (params) => photon(params, 4000);
+// Suche auf ausdrücklichen Wunsch (Knopf oder Eingabetaste): erst am Reiseziel, sonst überall
+export async function searchExact(env, trip, q, { gap = GAP } = {}) {
+  const until = Number((await env.DB.prepare("SELECT v FROM meta WHERE k = 'geo_until'").first())?.v || 0);
+  if (until - Date.now() > RUN) throw new Error('pausiert');
+  const find = lookup(env, gap), near = regionOut(trip), local = withDest(q, firstDest(trip.dest));
+  const hits = await find(local, near);
+  return hits.length || local === q ? hits : find(q, near);
+}

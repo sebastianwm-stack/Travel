@@ -9,8 +9,7 @@ import { storyRing, openStory } from './story.js';
 import { deck, swipeHTML, mountSwipe } from './swipe.js';
 import { CATS, CAT_NAMES, THEMES } from './themes.js';
 import { api } from './api.js';
-import { searchPlaces } from './search.js';
-import { searchNear } from './locate.js';
+import { liveSearch, resultHTML } from './search.js';
 import { pushState, enablePush, disablePush, testPush } from './push.js';
 
 export const ui = { cat: 'Alle', onlyOpen: true, q: '', ideasMode: null, limit: 40 };
@@ -409,20 +408,16 @@ register({
       <input class="search big" type="search" placeholder="Hotel oder Adresse suchen" autocomplete="off" autofocus data-q aria-label="Unterkunft suchen">
       <div class="results"></div>`, { tall: true });
     const input = sheet.querySelector('[data-q]'); const box = sheet.querySelector('.results');
-    const near = searchNear();
-    let results = []; let timer;
-    input.addEventListener('input', () => {
-      clearTimeout(timer);
-      const q = input.value.trim();
-      if (q.length < 2) { box.innerHTML = ''; return; }
-      timer = setTimeout(async () => {
-        try { results = await searchPlaces(q, await near); } catch { box.innerHTML = '<p class="hint">Die Ortssuche ist gerade nicht erreichbar.</p>'; return; }
-        box.innerHTML = results.map((r, i) => `<button class="res" data-i="${i}">${ICON.bed}<span><b>${esc(r.title)}</b><small>${esc(r.address || r.area)}</small></span></button>`).join('') || '<p class="hint">Nichts gefunden.</p>';
-      }, 280);
+    let results = [], have = [];
+    liveSearch(input, box, (q, found, foot) => {
+      results = found;
+      // steht das Hotel schon in den Ideen? Dann ohne Suche übernehmen
+      have = q.length > 1 ? matchPlaces(q).filter((p) => Number.isFinite(p.lat)).slice(0, 4) : [];
+      box.innerHTML = (have.length ? `<p class="res-h">Schon bei euch</p>${have.map((p, i) => `<button class="res mine" data-have="${i}">${ICON.bed}<span><b>${esc(p.title)}</b><small>${esc(p.area)}</small></span></button>`).join('')}` : '') + found.map(resultHTML(ICON.bed)).join('') + foot;
     });
     box.addEventListener('click', async (e) => {
-      const b = e.target.closest('[data-i]'); if (!b) return;
-      const r = results[Number(b.dataset.i)];
+      const b = e.target.closest('[data-i], [data-have]'); if (!b) return;
+      const r = b.dataset.have ? have[Number(b.dataset.have)] : results[Number(b.dataset.i)];
       try { await mutate('/trip', { method: 'PATCH', body: { hotel: { name: r.title, lat: r.lat, lng: r.lng } } }); closeSheet(); toast('Unterkunft gespeichert'); } catch (err) { toast(err.message); }
     });
   },

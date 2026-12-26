@@ -5,8 +5,7 @@ import { S, mutate, place, heartsOf, iHeart, commentsOf, member, me, trip, refre
 import { sticker, avatars, routeUrl, register, photo, resolveImages, mapsUrl, blurbHTML } from './components.js';
 import { findImage } from './images.js';
 import { CAT_NAMES } from './themes.js';
-import { searchPlaces } from './search.js';
-import { searchNear } from './locate.js';
+import { liveSearch, resultHTML } from './search.js';
 import { coreTitle } from './geo.js';
 
 // ---------- Kommentare (für Orte, Tage, ganze Reise) ----------
@@ -217,9 +216,7 @@ export function openAddIdea({ day = null, slot = null } = {}) {
     <div class="results" aria-live="polite"><p class="hint">Name tippen und Treffer antippen. Ein Google-Maps-Link geht auch.</p></div>`, { tall: true });
   const input = sheet.querySelector('[data-q]');
   const box = sheet.querySelector('.results');
-  const near = searchNear();
   let results = [];
-  let timer, seq = 0;
   const create = async (body) => {
     box.classList.add('busy');
     try {
@@ -227,24 +224,15 @@ export function openAddIdea({ day = null, slot = null } = {}) {
       closeSheet(); toast('Ist drin'); openPlace(r.id);
     } catch (err) { toast(err.message); box.classList.remove('busy'); }
   };
-  const draw = (q) => {
-    const isLink = /^https?:\/\//.test(q);
-    if (isLink) { box.innerHTML = `<button class="res" data-link>${ICON.link}<span><b>Link übernehmen</b><small>${esc(q.slice(0, 60))}</small></span></button>`; return; }
+  const isLink = (q) => /^https?:\/\//.test(q);
+  const draw = (q, found, foot) => {
+    results = found;
+    if (isLink(q)) { box.innerHTML = `<button class="res" data-link>${ICON.link}<span><b>Link übernehmen</b><small>${esc(q.slice(0, 60))}</small></span></button>`; return; }
     const mine = q.length > 1 ? matchPlaces(q).slice(0, 4) : [];
-    box.innerHTML = (mine.length ? `<p class="res-h">Schon bei euch</p>${mine.map((p) => `<button class="res mine" data-have="${p.id}">${sticker(p.cat, 'sm')}<span><b>${esc(p.title)}</b><small>${esc([p.area, p.day ? 'geplant' : 'in den Ideen'].filter(Boolean).join(' · '))}</small></span></button>`).join('')}${results.length ? '<p class="res-h">Neu hinzufügen</p>' : ''}` : '') + results.map((r, i) => `<button class="res" data-i="${i}">${sticker(r.cat, 'sm')}<span><b>${esc(r.title)}</b><small>${esc(r.address || r.area)}</small></span></button>`).join('')
+    box.innerHTML = (mine.length ? `<p class="res-h">Schon bei euch</p>${mine.map((p) => `<button class="res mine" data-have="${p.id}">${sticker(p.cat, 'sm')}<span><b>${esc(p.title)}</b><small>${esc([p.area, p.day ? 'geplant' : 'in den Ideen'].filter(Boolean).join(' · '))}</small></span></button>`).join('')}${results.length ? '<p class="res-h">Neu hinzufügen</p>' : ''}` : '') + results.map(resultHTML((r) => sticker(r.cat, 'sm'))).join('') + foot
       + (q.length > 1 ? `<button class="res plain" data-free>${ICON.plus}<span><b>"${esc(q)}" ohne genaue Lage hinzufügen</b></span></button>` : '');
   };
-  input.addEventListener('input', () => {
-    const q = input.value.trim();
-    clearTimeout(timer);
-    if (/^https?:\/\//.test(q) || q.length < 2) { results = []; draw(q); return; }
-    draw(q); // eigene Orte sofort zeigen, Ortssuche kommt dazu
-    timer = setTimeout(async () => {
-      const mine = ++seq;
-      try { const r = await findPlaces(q, near); if (mine === seq) { results = r; draw(q); } }
-      catch { if (mine === seq) { results = []; draw(q); box.insertAdjacentHTML('beforeend', '<p class="hint">Die Ortssuche ist gerade nicht erreichbar.</p>'); } }
-    }, 280);
-  });
+  liveSearch(input, box, draw, { skip: isLink });
   box.addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b) return;
@@ -252,7 +240,7 @@ export function openAddIdea({ day = null, slot = null } = {}) {
     if (b.dataset.have) { closeSheet(); openPlace(b.dataset.have); return; }
     if (b.hasAttribute('data-link')) create({ link: q });
     else if (b.hasAttribute('data-free')) create({ title: q });
-    else { const r = results[Number(b.dataset.i)]; create({ title: r.title, area: r.area, lat: r.lat, lng: r.lng, cat: r.cat, ...(r.gplace ? { gplace: r.gplace } : {}) }); }
+    else if (b.dataset.i) { const r = results[Number(b.dataset.i)]; create({ title: r.title, area: r.area, lat: r.lat, lng: r.lng, cat: r.cat, ...(r.gplace ? { gplace: r.gplace } : {}) }); }
   });
 }
 
@@ -267,19 +255,11 @@ function openLocate(id) {
     <div class="results" aria-live="polite"></div>`, { tall: true });
   const input = sheet.querySelector('[data-q]');
   const box = sheet.querySelector('.results');
-  const near = searchNear();
-  let results = [], timer, seq = 0;
-  const search = async () => {
-    const q = input.value.trim(), mine = ++seq;
-    if (q.length < 2) { box.innerHTML = '<p class="hint">Such nach dem Namen oder der Adresse und tipp den passenden Treffer an.</p>'; return; }
-    let r = null;
-    try { r = await findPlaces(q, near); } catch { /* unten */ }
-    if (mine !== seq) return;
-    results = r || [];
-    box.innerHTML = results.map((x, i) => `<button class="res" data-i="${i}">${ICON.map}<span><b>${esc(x.title)}</b><small>${esc(x.address || x.area)}</small></span></button>`).join('')
-      || `<p class="hint">${r ? 'Nichts gefunden. Versuch es kürzer oder mit der Adresse.' : 'Die Suche ist gerade nicht erreichbar.'}</p>`;
-  };
-  input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(search, 280); });
+  let results = [];
+  liveSearch(input, box, (q, found, foot) => {
+    results = found;
+    box.innerHTML = found.map(resultHTML(ICON.map)).join('') + foot || '<p class="hint">Such nach dem Namen oder der Adresse und tipp den passenden Treffer an.</p>';
+  });
   sheet.querySelector('[data-back]').addEventListener('click', back);
   box.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-i]');
@@ -289,17 +269,6 @@ function openLocate(id) {
     try { await mutate(`/places/${id}`, { method: 'PATCH', body: { lat: r.lat, lng: r.lng } }); back(); toast('Lage gespeichert'); }
     catch (err) { toast(err.message); box.classList.remove('busy'); }
   });
-  search();
-}
-
-const findPlaces = async (q, near) => (trip().google ? googleSearch(q, await near) : searchPlaces(q, await near));
-
-// Suche über Google (auf dem Server, der Schlüssel bleibt dort); bei Fehlern die freie Suche
-async function googleSearch(q, near) {
-  try {
-    const qs = new URLSearchParams({ q, ...(near ? { lat: near.lat.toFixed(4), lng: near.lng.toFixed(4) } : {}) });
-    return (await api(`/google/search?${qs}`)).results;
-  } catch { return searchPlaces(q, near); }
 }
 
 // ---------- Reisebegleiter ----------

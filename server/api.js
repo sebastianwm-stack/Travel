@@ -9,7 +9,7 @@ import { weatherFor, wetDays, weatherLoc } from './weather.js';
 import { writeBlurbs } from './blurbs.js';
 import { googleKey, validKeyFormat, testKey, fillPlaces, photoResponse, searchGoogle } from './google.js';
 import { syncTrip, resolveUrl, importList, parseList, listIdFromUrl } from './maps.js';
-import { locatePlaces, needsLocate, regionOut, photonSearch } from './geo.js';
+import { locatePlaces, needsLocate, regionOut, searchExact } from './geo.js';
 import { ask, askStream } from './ai.js';
 import { briefingFor } from './briefing.js';
 import { validEndpoint, pushReady, pushToTrip, sendPushVerbose } from './push.js';
@@ -386,12 +386,12 @@ export async function handleApi(request, env, url, ctx) {
     catch (e) { return fail(502, `Google-Suche: ${e.message}`); }
   }
 
-  // --- Ortssuche beim Tippen, falls das Gerät Photon nicht direkt erreicht ---
+  // --- Ortssuche auf Knopfdruck (nicht beim Tippen aufrufen, siehe geo.js) ---
   if (path === '/search' && method === 'GET') {
-    const params = {};
-    for (const k of ['q', 'lat', 'lon', 'zoom', 'bbox']) { const v = str(url.searchParams.get(k), 120); if (v) params[k] = v; }
-    if ((params.q || '').length < 2) return json({ features: [] });
-    try { return json({ features: await photonSearch(params) }); } catch { return fail(502, 'Die Suche ist gerade nicht erreichbar.'); }
+    const q = str(url.searchParams.get('q'), 120);
+    if (q.length < 2) return json({ results: [] });
+    try { return json({ results: await searchExact(env, trip, q) }); }
+    catch (e) { console.error('search', e.message); return fail(502, 'Die Suche ist gerade nicht erreichbar.'); }
   }
 
   // --- Wetter je Reisetag ---
