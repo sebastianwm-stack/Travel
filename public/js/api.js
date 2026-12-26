@@ -39,7 +39,7 @@ export function rememberTrip(token, trip) {
 }
 
 export class ApiError extends Error {
-  constructor(msg, status) { super(msg); this.status = status; }
+  constructor(msg, status, data = {}) { super(msg); this.status = status; this.data = data; }
 }
 
 export async function api(path, { method = 'GET', body, headers = {}, raw = false, token = getToken() } = {}) {
@@ -61,7 +61,7 @@ export async function api(path, { method = 'GET', body, headers = {}, raw = fals
     return res;
   }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(data.error || `Fehler ${res.status}`, res.status);
+  if (!res.ok) throw new ApiError(data.error || `Fehler ${res.status}`, res.status, data);
   return data;
 }
 

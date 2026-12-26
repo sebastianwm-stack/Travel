@@ -194,6 +194,24 @@ async function joinScreen(code) {
       <form class="form" data-join><label>Dein Name<input name="name" maxlength="40" placeholder="Vorname" ${info.seats.length ? '' : 'autofocus'}></label><button class="btn primary big">Mitmachen</button></form>
     </div>`;
   const done = (r) => { setToken(r.token); history.replaceState(null, '', `/?k=${r.token}#/heute`); boot(); };
+  // Zweites Gerät oder anderer Browser: zur selben Person, statt sie doppelt anzulegen
+  const askSame = (p) => {
+    const sheet = openSheet(`<div class="sh-head"><h2>${esc(p.name)} ist schon dabei</h2><button class="icon" data-close aria-label="Schließen">${ICON.close}</button></div>
+      <p class="hint">Bist du das? Dann geht es auf diesem Gerät mit deinen Herzen und Orten weiter. Das andere Gerät bleibt angemeldet.</p>
+      <button class="btn primary big" data-yes>Ja, das bin ich</button>
+      <button class="btn big" data-no>Nein, ich heiße nur genauso</button>`);
+    sheet.querySelector('[data-yes]').addEventListener('click', async (e) => {
+      e.currentTarget.disabled = true;
+      try { const r = await api('/join', { method: 'POST', token: '', body: { code, same: p.id } }); closeSheet(); done(r); }
+      catch (err) { closeSheet(); toast(err.message, 5000); }
+    });
+    sheet.querySelector('[data-no]').addEventListener('click', () => {
+      closeSheet();
+      const input = app.querySelector('[data-join] [name="name"]');
+      input.value = `${input.value.trim()} `; input.focus();
+      toast('Häng bitte etwas an, zum Beispiel den ersten Buchstaben vom Nachnamen.', 5000);
+    });
+  };
   app.querySelectorAll('[data-seat]').forEach((b) => b.addEventListener('click', async () => {
     try { done(await api('/join', { method: 'POST', token: '', body: { code, seat: b.dataset.seat } })); } catch (e) { toast(e.message); }
   }));
@@ -201,7 +219,10 @@ async function joinScreen(code) {
     e.preventDefault();
     const name = e.target.name.value.trim();
     if (!name) { toast('Wie heißt du?'); return; }
-    try { done(await api('/join', { method: 'POST', token: '', body: { code, name } })); } catch (err) { toast(err.message); }
+    const btn = e.target.querySelector('button');
+    btn.disabled = true; // doppeltes Antippen
+    try { done(await api('/join', { method: 'POST', token: '', body: { code, name } })); }
+    catch (err) { btn.disabled = false; if (err.data?.same) askSame(err.data.same); else toast(err.message, 7000); }
   });
 }
 

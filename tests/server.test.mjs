@@ -670,3 +670,39 @@ test('MCP: Assistent trägt Orte ein, ist aber kein Mitglied, und sein Schlüsse
   await handle(`/api/members/${aid}`, { method: 'DELETE', token: admin });
   assert.equal((await rpc({ method: 'ping' })).status, 401, 'entfernt heißt sofort zu');
 });
+
+test('Einladung: derselbe Name legt niemanden doppelt an, ein zweites Gerät kommt zur selben Person', async () => {
+  const env = { DB: memoryD1(), FILES: new Map() };
+  const call = async (path, { method = 'GET', body, token } = {}) => { const r = await worker.fetch(new Request(`http://x/api${path}`, { method, headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined }), env); return { status: r.status, ...(await r.json()) }; };
+  const setup = await call('/setup', { method: 'POST', body: { trip: { name: 'Lissabon', dest: '' }, members: [{ key: 'A', name: 'Ada', role: 'admin' }, { key: 'C', name: 'Cem' }], places: [] } });
+  const admin = setup.links[0].token;
+  const { code } = await call('/invites', { method: 'POST', token: admin, body: { multi: true } });
+  const join = (body) => call('/join', { method: 'POST', body: { code, ...body } });
+  const count = async () => (await call('/trip', { token: admin })).members.length;
+
+  const first = await join({ name: 'Bea' });
+  const ask = await join({ name: ' béa ' });
+  assert.equal(ask.status, 409);
+  assert.equal(ask.token, undefined);
+  assert.equal(ask.same.name, 'Bea');
+  assert.equal(await count(), 3);
+  const second = await join({ same: ask.same.id });
+  assert.equal(await count(), 3, 'niemand doppelt');
+  const ids = await Promise.all([first, second].map(async (x) => (await call('/trip', { token: x.token })).me.id));
+  assert.deepEqual(ids, [ask.same.id, ask.same.id], 'beide Geräte bleiben angemeldet');
+
+  // Reiseleitung lässt sich so nicht übernehmen, auch nicht über die id
+  const adminId = (await call('/trip', { token: admin })).me.id;
+  assert.equal((await join({ name: 'Ada' })).status, 409);
+  assert.equal((await join({ name: 'Ada' })).same, undefined);
+  assert.equal((await join({ same: adminId })).status, 409);
+  assert.equal((await join({ same: 'gibtsnicht' })).status, 404);
+  // vorbereiteter Platz: Name tippen reicht
+  assert.ok((await join({ name: 'cem' })).token);
+  assert.equal(await count(), 3);
+  assert.ok((await join({ name: 'Bea K' })).token);
+
+  // neuer Link sperrt alle alten Geräte
+  const fresh = await call(`/members/${ask.same.id}/link`, { method: 'POST', token: admin });
+  assert.deepEqual(await Promise.all([first, second, fresh].map(async (x) => (await call('/trip', { token: x.token })).status)), [401, 401, 200]);
+});

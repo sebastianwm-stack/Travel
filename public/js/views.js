@@ -8,7 +8,7 @@ import { showLink } from './sheets.js';
 import { storyRing, openStory } from './story.js';
 import { deck, swipeHTML, mountSwipe } from './swipe.js';
 import { CATS, CAT_NAMES, THEMES } from './themes.js';
-import { api } from './api.js';
+import { api, getToken } from './api.js';
 import { liveSearch, resultHTML } from './search.js';
 import { pushState, enablePush, disablePush, testPush } from './push.js';
 
@@ -336,6 +336,7 @@ export function viewInfos() {
         <div class="two"><label>Name<input name="name" value="${esc(me().name)}" maxlength="40"></label><label>Farbe<input name="color" type="color" value="${esc(me().color)}"></label></div>
         <button class="btn">Speichern</button>
       </form>
+      <button class="btn wide ghost" data-act="myLink">${ICON.link}Auf anderem Gerät öffnen</button>
     </section>
 
     ${isAdmin ? `<section class="block"><div class="block-h"><h2>Reise einstellen</h2></div>
@@ -412,6 +413,7 @@ register({
     if (!confirm(`Neuen persönlichen Link für ${el.dataset.name} erzeugen? Der alte gilt dann nicht mehr. Das braucht man nur, wenn das Handy weg ist.`)) return;
     try { const r = await api(`/members/${el.dataset.id}/link`, { method: 'POST' }); showLink(el.dataset.name, r.token); } catch (err) { toast(err.message); }
   },
+  myLink: () => showLink(me().name, getToken()),
   aiNew: async () => {
     const name = prompt('Wie heißt der Assistent?', 'Muse')?.trim();
     if (!name) return;

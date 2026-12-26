@@ -136,4 +136,6 @@ export const MIGRATIONS = [
   ['ALTER TABLE places ADD COLUMN geo_tried INTEGER NOT NULL DEFAULT 0'],
   // 6: Lage und Ausdehnung des Reiseziels, JSON { dest, lat, lng, zoom, box }
   ['ALTER TABLE trips ADD COLUMN region TEXT'],
+  // 7: weitere Geräte derselben Person (der erste Schlüssel steht in members.token_hash)
+  ['CREATE TABLE IF NOT EXISTS member_tokens (token_hash TEXT PRIMARY KEY, member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE, created_at INTEGER NOT NULL)', 'CREATE INDEX IF NOT EXISTS member_tokens_member ON member_tokens(member_id)'],
 ];

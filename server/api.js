@@ -11,6 +11,7 @@ import { googleKey, validKeyFormat, testKey, fillPlaces, photoResponse, searchGo
 import { syncTrip, resolveUrl, importList, parseList, listIdFromUrl } from './maps.js';
 import { locatePlaces, needsLocate, regionOut, searchExact } from './geo.js';
 import { ask, askStream } from './ai.js';
+import { norm } from '../public/js/geo.js';
 import { briefingFor } from './briefing.js';
 import { validEndpoint, pushReady, pushToTrip, sendPushVerbose } from './push.js';
 
@@ -34,7 +35,7 @@ async function auth(request, env, ctx) {
   const h = request.headers.get('authorization') || '';
   const token = h.startsWith('Bearer ') ? h.slice(7).trim() : '';
   if (token.length < 20 || token.startsWith('mcp_') !== viaMcp.has(request)) return null;
-  const row = await env.DB.prepare(`SELECT m.*, ${TRIP_JSON} AS trip_json FROM members m JOIN trips t ON t.id = m.trip_id WHERE m.token_hash = ?`).bind(await sha256(token)).first();
+  const row = await env.DB.prepare(`SELECT m.*, ${TRIP_JSON} AS trip_json FROM members m JOIN trips t ON t.id = m.trip_id WHERE m.id = (SELECT id FROM members WHERE token_hash = ?1 UNION ALL SELECT member_id FROM member_tokens WHERE token_hash = ?1 LIMIT 1)`).bind(await sha256(token)).first();
   if (!row) return null;
   const { trip_json, ...me } = row;
   const trip = JSON.parse(trip_json);
@@ -201,13 +202,22 @@ export async function handleApi(request, env, url, ctx) {
     const token = newToken();
     const now = Date.now();
     let memberId;
-    if (b.seat) {
-      const seat = await env.DB.prepare('SELECT id FROM members WHERE id = ? AND trip_id = ? AND claimed = 0').bind(str(b.seat, 40), inv.trip_id).first();
+    // Den Namen gibt es schon: nicht noch einmal anlegen, sondern nachfragen (b.same: ja, das bin ich)
+    const name = str(b.name, 40);
+    const { results: there } = await env.DB.prepare("SELECT id, name, role, claimed FROM members WHERE trip_id = ? AND role <> 'assistant' ORDER BY created_at").bind(inv.trip_id).all();
+    const twin = b.seat ? null : there.find((x) => (b.same ? x.id === b.same && x.claimed : norm(name) && norm(x.name) === norm(name)));
+    if (twin?.role === 'admin') return json({ error: `${twin.name} leitet die Reise. Bist du das, öffne auf deinem anderen Gerät Infos und dort "Auf anderem Gerät öffnen". Sonst nimm bitte einen anderen Namen.` }, 409);
+    if (twin?.claimed && !b.same) return json({ error: `${twin.name} ist schon dabei. Lade die Seite neu und versuch es noch mal, oder nimm einen anderen Namen.`, same: { id: twin.id, name: twin.name } }, 409);
+    if (b.same && !twin) return fail(404, 'Diese Person gibt es hier nicht.');
+    if (twin?.claimed) {
+      memberId = twin.id;
+      await env.DB.prepare('INSERT INTO member_tokens (token_hash, member_id, created_at) VALUES (?, ?, ?)').bind(await sha256(token), memberId, now).run();
+    } else if (b.seat || twin) {
+      const seat = await env.DB.prepare('SELECT id FROM members WHERE id = ? AND trip_id = ? AND claimed = 0').bind(twin?.id || str(b.seat, 40), inv.trip_id).first();
       if (!seat) return fail(409, 'Dieser Platz ist schon vergeben.');
       memberId = seat.id;
       await env.DB.prepare('UPDATE members SET token_hash = ?, claimed = 1, last_seen = ? WHERE id = ?').bind(await sha256(token), now, memberId).run();
     } else {
-      const name = str(b.name, 40);
       if (!name) return fail(400, 'Wie heißt du?');
       const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM members WHERE trip_id = ?').bind(inv.trip_id).first();
       if (count.n >= 30) return fail(400, 'Die Reise ist voll.');
@@ -547,11 +557,13 @@ export async function handleApi(request, env, url, ctx) {
     if (!t) return fail(404, 'Person nicht gefunden.');
     const token = t.role === 'assistant' ? newMcpToken() : newToken();
     await env.DB.prepare('UPDATE members SET token_hash = ? WHERE id = ?').bind(await sha256(token), t.id).run();
-    await env.DB.prepare('DELETE FROM push_subs WHERE member_id = ?').bind(t.id).run();
+    // der neue Link sperrt alle bisherigen Geräte (Handy weg)
+    await env.DB.batch(['push_subs', 'member_tokens'].map((x) => env.DB.prepare(`DELETE FROM ${x} WHERE member_id = ?`).bind(t.id)));
     return json({ token });
   }
   if ((m = path.match(/^\/members\/([a-z0-9]+)$/)) && method === 'DELETE') {
     if (!isAdmin || m[1] === me.id) return fail(403, 'Das geht nicht.');
+    await env.DB.prepare('DELETE FROM member_tokens WHERE member_id IN (SELECT id FROM members WHERE id = ? AND trip_id = ?)').bind(m[1], trip.id).run();
     await env.DB.prepare('DELETE FROM members WHERE id = ? AND trip_id = ?').bind(m[1], trip.id).run();
     return json({ ok: true });
   }
