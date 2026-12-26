@@ -702,6 +702,14 @@ test('Einladung: derselbe Name legt niemanden doppelt an, ein zweites Gerät kom
   assert.equal(await count(), 3);
   assert.ok((await join({ name: 'Bea K' })).token);
 
+  // ein KI-Assistent kommt über den Einladungslink nicht als Person dazu
+  await call('/members', { method: 'POST', token: admin, body: { name: 'Robo', role: 'assistant' } });
+  const before = await count();
+  const robo = await join({ name: 'robo' });
+  assert.equal(robo.status, 409);
+  assert.match(robo.error, /KI-Zugang/);
+  assert.equal(await count(), before);
+
   // neuer Link sperrt alle alten Geräte
   const fresh = await call(`/members/${ask.same.id}/link`, { method: 'POST', token: admin });
   assert.deepEqual(await Promise.all([first, second, fresh].map(async (x) => (await call('/trip', { token: x.token })).status)), [401, 401, 200]);

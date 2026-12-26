@@ -204,7 +204,10 @@ export async function handleApi(request, env, url, ctx) {
     let memberId;
     // Den Namen gibt es schon: nicht noch einmal anlegen, sondern nachfragen (b.same: ja, das bin ich)
     const name = str(b.name, 40);
-    const { results: there } = await env.DB.prepare("SELECT id, name, role, claimed FROM members WHERE trip_id = ? AND role <> 'assistant' ORDER BY created_at").bind(inv.trip_id).all();
+    const { results: there } = await env.DB.prepare("SELECT id, name, role, claimed FROM members WHERE trip_id = ? ORDER BY created_at").bind(inv.trip_id).all();
+    // KI-Assistenten kommen nur über den KI-Zugang (MCP) rein, nie als Mitreisende
+    const ai = there.find((x) => x.role === 'assistant' && (x.id === b.same || x.id === b.seat || (norm(name) && norm(x.name) === norm(name))));
+    if (ai) return json({ error: `${ai.name} ist hier als KI-Assistent eingetragen und tritt nicht als Person bei. Bitte den KI-Zugang (MCP) mit dem Schlüssel von der Reiseleitung benutzen: ${url.origin}/mcp` }, 409);
     const twin = b.seat ? null : there.find((x) => (b.same ? x.id === b.same && x.claimed : norm(name) && norm(x.name) === norm(name)));
     if (twin?.role === 'admin') return json({ error: `${twin.name} leitet die Reise. Bist du das, öffne auf deinem anderen Gerät Infos und dort "Auf anderem Gerät öffnen". Sonst nimm bitte einen anderen Namen.` }, 409);
     if (twin?.claimed && !b.same) return json({ error: `${twin.name} ist schon dabei. Lade die Seite neu und versuch es noch mal, oder nimm einen anderen Namen.`, same: { id: twin.id, name: twin.name } }, 409);
