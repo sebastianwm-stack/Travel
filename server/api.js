@@ -2,7 +2,7 @@
 // die App schickt ihn als "Authorization: Bearer …" mit. Gespeichert ist nur sein Hash.
 import { json, fail, sha256, rid, newToken, str, isDate, isTime, num, daysOf, addDays, localParts } from './util.js';
 import { validCat, guessCat } from './cats.js';
-import { suggestPlan, draftPlan, SLOTS } from './plan.js';
+import { draftPlan, SLOTS } from './plan.js';
 import { routerFor, ttOf } from '../public/js/transit/index.js';
 import { makeRouter } from '../public/js/transit/router.js';
 import { checkNet, withoutRoad } from '../public/js/transit/osm.js';
@@ -512,16 +512,18 @@ export async function handleApi(request, env, url, ctx) {
     const home = safeJSON(trip.hotel || 'null', null);
     const [router, wx] = await Promise.all([routerFor([home, ...s.places]).then(async (r) => { const n = r ? null : await savedNet(env, trip).catch(() => null); const rail = n && withoutRoad(n); return r || (rail?.edges.length ? makeRouter(rail) : null); }), within(weatherFor(env, trip, weatherLoc(trip, s.places)).catch(() => ({})), 1500, {})]);
     const frame = frameOf(trip, s.items.map(itemOut));
-    const draft = draftPlan(places.map((p) => ({ ...p, hearts: hc.get(p.id) || 0, g: trip.gkey ? safeJSON(p.ginfo || 'null', null) : null })), days, { start: trip.start, end: trip.end, home, tt: ttOf(router), frame, wet: wetDays(wx) });
+    const draft = draftPlan(places.map((p) => ({ ...p, hearts: hc.get(p.id) || 0, g: trip.gkey ? safeJSON(p.ginfo || 'null', null) : null })), days, { start: trip.start, end: trip.end, home, tt: ttOf(router), frame, wet: wetDays(wx), replan: b.replan === true, today: new Date().toLocaleDateString('sv-SE', { timeZone: trip.tz || 'UTC' }) });
     if (Array.isArray(b.days)) for (const d of Object.keys(draft)) if (!b.days.includes(d)) delete draft[d];
     return json({ draft });
   }
   if (path === '/plan/apply' && method === 'POST') {
     const b = await body(request);
     const moves = Array.isArray(b.moves) ? b.moves.slice(0, 200) : [];
+    // day: null legt einen Ort zurück zu den Ideen (nur, was nicht gebucht ist)
+    const back = moves.filter((x) => x.day === null).map((x) => env.DB.prepare("UPDATE places SET day = NULL, slot = NULL, time = '', updated_at = ? WHERE id = ? AND trip_id = ? AND booked = 0").bind(now, x.id, trip.id));
     const stmts = moves.filter((x) => isDate(x.day) && isTime(x.time || '')).map((x) =>
       env.DB.prepare('UPDATE places SET day = ?, slot = ?, time = ?, ord = ?, updated_at = ? WHERE id = ? AND trip_id = ?')
-        .bind(x.day, SLOTS.includes(x.slot) ? x.slot : null, x.time || '', num(x.ord) ?? now, now, x.id, trip.id));
+        .bind(x.day, SLOTS.includes(x.slot) ? x.slot : null, x.time || '', num(x.ord) ?? now, now, x.id, trip.id)).concat(back);
     for (let k = 0; k < stmts.length; k += 50) await env.DB.batch(stmts.slice(k, k + 50));
     return json({ ok: true, applied: stmts.length });
   }

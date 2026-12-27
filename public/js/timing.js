@@ -115,7 +115,8 @@ function openHours(lines) {
     if (/24 stunden/i.test(l)) { out[i] = SLOTS; continue; }
     const spans = [...l.matchAll(/(\d{1,2}):(\d{2})\s*(?:Uhr)?\s*[–-]\s*(\d{1,2}):(\d{2})/g)].map((m) => { const a = hour(m[1], m[2]), b = hour(m[3], m[4]); return [a, b <= a ? b + 24 : b]; });
     if (!spans.length) continue;
-    out[i] = SLOTS.filter((s) => spans.some(([a, b]) => Math.min(b, SLOT_HOURS[s][1]) - Math.max(a, SLOT_HOURS[s][0]) >= 0.75));
+    // abends lohnt es sich erst, wenn gut bis 19:30 Uhr offen ist
+    out[i] = SLOTS.filter((s) => spans.some(([a, b]) => Math.min(b, SLOT_HOURS[s][1]) - Math.max(a, SLOT_HOURS[s][0]) >= (s === 'abend' ? 1.75 : 0.75)));
   }
   return out;
 }

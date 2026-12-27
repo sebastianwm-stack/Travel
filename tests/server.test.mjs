@@ -4,7 +4,6 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { encryptPayload } from '../server/push.js';
 import { parseList, listIdFromUrl } from '../server/maps.js';
-import { suggestPlan } from '../server/plan.js';
 import { parsePlaceUrl, createTrip } from '../server/api.js';
 import { briefingFor } from '../server/briefing.js';
 import { guessCat } from '../server/cats.js';
@@ -74,18 +73,6 @@ test('Kategorien raten', () => {
   assert.equal(guessCat('Prince Street Pizza'), 'Essen');
   assert.equal(guessCat("Leon's Bagels"), 'Café');
   assert.equal(guessCat('MoMA'), 'Kultur');
-});
-
-test('Tagesvorschlag: nahe Orte am selben Tag, Kapazität eingehalten', () => {
-  const down = [[40.71, -74.01], [40.712, -74.008], [40.709, -74.012]];
-  const up = [[40.78, -73.96], [40.782, -73.962], [40.779, -73.958]];
-  const places = [...down, ...up].map(([lat, lng], i) => ({ id: 'p' + i, lat, lng, cat: 'Sehen', day: null, ord: i }));
-  const moves = suggestPlan(places, ['2026-12-18', '2026-12-19'], { perDay: 3 });
-  assert.equal(moves.length, 6);
-  const dayOf = Object.fromEntries(moves.map((m) => [m.id, m.day]));
-  assert.equal(new Set(['p0', 'p1', 'p2'].map((id) => dayOf[id])).size, 1);
-  assert.equal(new Set(['p3', 'p4', 'p5'].map((id) => dayOf[id])).size, 1);
-  assert.notEqual(dayOf.p0, dayOf.p3);
 });
 
 test('Briefing nennt Uhrzeit und Gebuchtes', () => {
@@ -192,31 +179,6 @@ test('Schema lässt sich mehrfach ausführen (neue Isolates)', async () => {
   const stmts = SCHEMA.split(';').map((s) => s.split('\n').filter((l) => !l.trim().startsWith('--')).join('\n').trim()).filter(Boolean);
   for (let round = 0; round < 2; round++) for (const s of stmts) db.exec(s);
   assert.ok(stmts.every((s) => /IF NOT EXISTS/.test(s)), 'jedes CREATE braucht IF NOT EXISTS');
-});
-
-test('Tagesvorschlag: Ausreißer werden zum Abstecher am späten Nachmittag', () => {
-  const manhattan = [[40.71, -74.01], [40.712, -74.008], [40.709, -74.012], [40.75, -73.99], [40.752, -73.988], [40.749, -73.991]];
-  const places = manhattan.map(([lat, lng], i) => ({ id: 'm' + i, lat, lng, cat: 'Sehen', day: null, ord: i }));
-  places.push({ id: 'dyker', lat: 40.6215, lng: -74.013, cat: 'Weihnachten', day: null, hearts: 5 });
-  const moves = suggestPlan(places, ['2026-12-18', '2026-12-19'], { perDay: 4 });
-  const dyker = moves.find((m) => m.id === 'dyker');
-  assert.ok(dyker, 'Ausreißer wird trotzdem eingeplant');
-  assert.equal(dyker.note, 'Abstecher, etwas weiter weg');
-  assert.ok(dyker.time >= '17:30');
-  // Die Manhattan-Gruppen bleiben getrennt nach Gegend
-  const dayOf = Object.fromEntries(moves.map((m) => [m.id, m.day]));
-  assert.equal(new Set(['m0', 'm1', 'm2'].map((id) => dayOf[id])).size, 1);
-});
-
-test('Tagesvorschlag: feste Termine bleiben frei', () => {
-  const fixed = { id: 'show', lat: 40.76, lng: -73.98, cat: 'Kultur', day: '2026-12-19', time: '11:00', hours: 2 };
-  const places = [fixed, ...[0, 1, 2, 3].map((i) => ({ id: 'p' + i, lat: 40.76 + i * 0.001, lng: -73.98, cat: 'Sehen', day: null }))];
-  const moves = suggestPlan(places, ['2026-12-19'], { perDay: 6 });
-  const h = (t) => { const [a, b] = t.split(':').map(Number); return a + b / 60; };
-  for (const m of moves) {
-    const s = h(m.time);
-    assert.ok(s + 1.25 <= 10.5 || s >= 13, `${m.time} kollidiert mit dem Termin um 11:00`);
-  }
 });
 
 test('Tagesgerüst: Vorschläge passen zum Abschnitt, belegte Abschnitte bleiben frei', async () => {
@@ -1036,4 +998,66 @@ test('Google: Filiale in einer anderen Stadt wird verworfen und am Reiseziel neu
     found = [ny]; assert.equal(await matchPlace(env, 'k', p, 'London', null, region), null, 'lieber nichts als die falsche Stadt');
     assert.equal((await matchPlace(env, 'k', { ...p, lat: 40.72, lng: -74 }, 'London', null, region)).id, 'ny', 'selbst gesetzte Lage gilt');
   } finally { globalThis.fetch = real; }
+});
+
+const TRIP5 = ['2027-05-27', '2027-05-28', '2027-05-29', '2027-05-30', '2027-05-31']; // Donnerstag bis Montag
+const HOTEL = { lat: 51.53, lng: -0.12 };
+const placedIn = (d) => Object.fromEntries(Object.entries(d).flatMap(([day, s]) => Object.entries(s).map(([slot, e]) => [e.pick, { day, slot, ...e }])));
+
+test('Aufenthalt: Dauer aus Notiz und Titel, lange Ziele belegen mehrere Abschnitte', async () => {
+  const { stayHours, coversOf, kindsOf, nextDoor } = await import('../public/js/stay.js');
+  const h = (note, extra = {}) => stayHours({ title: 'Ort', cat: 'Sehen', note, ...extra });
+  assert.deepEqual([h('Dauert 3 bis 4 Stunden.'), h('Halber Tag einplanen'), h('Schlange bis zu 2 Stunden'), h('', { hours: 2 }), h('', { title: 'Studio Tour' })], [3.5, 4, 1.25, 2, 3.5]);
+  const far = { title: 'Studio Tour', cat: 'Sehen', lat: 51.69, lng: -0.42 };
+  assert.deepEqual(coversOf(far, 'vormittag', HOTEL), ['mittag']);
+  assert.deepEqual(coversOf({ title: 'Café', cat: 'Café', ...HOTEL }, 'vormittag', HOTEL), []);
+  assert.deepEqual(kindsOf({ title: 'Turm', blurb: 'Tolle Aussicht und Pizza.' }), ['aussicht', 'pizza']);
+  const near = nextDoor([{ id: 'a', ...HOTEL }], [{ id: 'n', lat: 51.531, lng: -0.12 }, { id: 'w', lat: 51.56, lng: -0.12 }, { id: 'x', lat: 51.53, lng: -0.121 }], (p) => (p.id === 'x' ? 0 : 2));
+  assert.deepEqual(near.get('a').map((n) => n.p.id), ['n']);
+});
+
+test('Vorplanen: Halbtagesausflug zuerst und vormittags, nichts Belegtes doppelt, Gegend bleibt zusammen', async () => {
+  const { draftPlan } = await import('../server/plan.js');
+  const at = (lat, lng, i) => ({ lat: lat + (i % 3) * 0.001, lng: lng + (i % 2) * 0.001 });
+  const cats = ['Café', 'Sehen', 'Essen', 'Shopping', 'Essen'];
+  const west = cats.map((cat, i) => ({ id: `w${i}`, title: `West ${i}`, cat, hearts: 5, ...at(51.51, -0.2, i) }));
+  const ost = cats.map((cat, i) => ({ id: `o${i}`, title: `Ost ${i}`, cat, hearts: 5, ...at(51.51, -0.08, i) }));
+  const offen = Array.from({ length: 8 }, (_, i) => ({ id: `z${i}`, title: `Offen ${i}`, cat: cats[i % 5], hearts: 0.75, ...at(51.515, -0.14, i) }));
+  const places = [...west, ...ost, ...offen, { id: 'studio', title: 'Studio Tour', cat: 'Sehen', hearts: 6, lat: 51.69, lng: -0.42 }];
+  const d = draftPlan(places, TRIP5, { start: TRIP5[0], end: TRIP5[4], home: HOTEL }), w = placedIn(d);
+  for (const p of places.filter((x) => x.hearts >= 5)) assert.ok(w[p.id], `${p.title} fehlt`);
+  assert.equal(w.studio.slot, 'vormittag');
+  assert.deepEqual([w.studio.covers, d[w.studio.day].mittag], [['mittag'], undefined]);
+  assert.ok(![TRIP5[0], TRIP5[4]].includes(w.studio.day));
+  // höchstens ein Wechsel zwischen den Gegenden am Tag
+  for (const day of TRIP5) { const side = Object.values(d[day]).map((e) => e.pick[0]).filter((x) => 'wo'.includes(x)); assert.ok(side.filter((x, i) => i && x !== side[i - 1]).length <= 1, `Zickzack: ${side}`); }
+  assert.deepEqual(draftPlan(places, TRIP5, { start: TRIP5[0], end: TRIP5[4], home: HOTEL }), d, 'gleiche Lage, gleicher Plan');
+});
+
+test('Neu ordnen: Gebuchtes und Uhrzeiten bleiben, der Rest darf umziehen; zurück zu den Ideen', async () => {
+  const { draftPlan } = await import('../server/plan.js');
+  const P = (id, cat, lng, x = {}) => ({ id, title: id, cat, hearts: 5, lat: 51.51, lng, ...x });
+  const places = [
+    P('show', 'Kultur', -0.13, { day: TRIP5[2], time: '11:00', booked: 1 }),
+    P('studio', 'Sehen', -0.42, { title: 'Studio Tour', lat: 51.69, day: TRIP5[1], slot: 'nachmittag' }),
+    P('laden', 'Shopping', -0.15, { day: TRIP5[1], slot: 'vormittag' }),
+    P('essen', 'Essen', -0.09, { day: TRIP5[1], slot: 'mittag' }),
+    P('flug', 'Sehen', -0.45, { title: 'Flug nach Hause' }),
+  ];
+  const opt = { start: TRIP5[0], end: TRIP5[4], home: HOTEL };
+  const gaps = placedIn(draftPlan(places, TRIP5, opt)), neu = placedIn(draftPlan(places, TRIP5, { ...opt, replan: true }));
+  assert.deepEqual(Object.keys(gaps), []);
+  assert.deepEqual(Object.keys(neu).sort(), ['essen', 'laden', 'studio']);
+  assert.equal(neu.studio.slot, 'vormittag');
+  assert.ok(!Object.values(neu).some((x) => x.day === TRIP5[2] && x.slot === 'vormittag'), 'der gebuchte Termin bleibt frei');
+  assert.ok(!placedIn(draftPlan(places, TRIP5, { ...opt, replan: true, today: TRIP5[2] })).studio, 'Vergangenes bleibt, wie es war');
+
+  const env = { DB: memoryD1(), FILES: new Map() };
+  const call = async (path, body, token) => (await worker.fetch(new Request(`http://x${path}`, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined }), env)).json();
+  const { links: [{ token }] } = await call('/api/setup', { trip: { name: 'T', dest: '', start: TRIP5[0], end: TRIP5[4] }, members: [{ key: 'A', name: 'Ada', role: 'admin' }], places: [{ title: 'Eins', cat: 'Sehen', day: TRIP5[1] }, { title: 'Zwei', cat: 'Sehen', day: TRIP5[1] }] });
+  const now = async () => (await call('/api/trip', null, token)).places;
+  const [a, b] = await now();
+  await env.DB.prepare('UPDATE places SET booked = 1 WHERE id = ?').bind(b.id).run();
+  await call('/api/plan/apply', { moves: [{ id: a.id, day: null }, { id: b.id, day: null }] }, token);
+  assert.deepEqual((await now()).map((p) => [p.id, p.day]).sort(), [[a.id, null], [b.id, TRIP5[1]]].sort(), 'Gebuchtes lässt sich so nicht entfernen');
 });

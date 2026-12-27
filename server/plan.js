@@ -1,326 +1,223 @@
-// Tagesvorschlag: verteilt Ideen ohne Tag so auf die Reisetage, dass nahe Orte am selben Tag liegen.
-// Rein rechnerisch (Entfernungen, Herzen), so klappt es auch ohne KI.
-//
-// Ausreißer (weit weg von allen anderen Ideen, z. B. Dyker Heights draußen in Brooklyn) bestimmen nicht die
-// Tagesgebiete. Sie kommen als "Abstecher" ans Ende eines passenden Tages, frühestens am späten Nachmittag.
-// Feste Termine eines Tages (mit Uhrzeit) bleiben frei; vorgeschlagene Stopps werden drumherum gelegt.
+// Vorplanung der ganzen Reise. Rein rechnerisch, ohne KI. So würde man auch von Hand planen:
+//  1. Festes bleibt: Gebuchtes, Uhrzeiten, Flug und (beim Lückenfüllen) alles schon Eingeplante.
+//  2. Großes zuerst: eine Studiotour weit draußen ist ein halber Tag und belegt ihre Abschnitte (public/js/stay.js).
+//  3. "Machen wir" bekommt seinen Platz am passenden Wochentag und zur passenden Tageszeit (public/js/timing.js).
+//  4. "Wenn Zeit bleibt" füllt die Lücken, die auf dem Weg liegen. Offene Stimmen kommen erst danach.
+//  5. Ein Tag ist eine Runde ab der Unterkunft: Wege kosten, Kreuz und Quer lohnt sich nicht.
+//  6. Abwechslung: nicht dreimal Aussicht oder zweimal Pizza.
+// Statt Abschnitt für Abschnitt den nächstbesten Ort zu nehmen, bekommt jeder ganze Reiseplan eine Punktzahl. Gesucht wird
+// der beste Plan durch viele kleine Tauschschritte (simuliertes Abkühlen, fester Zufall: gleiche Lage, gleicher Plan).
+import { daySlots, SLOTS } from '../public/js/frame.js';
+import { timingOf, timeScore, wants, isStay } from '../public/js/timing.js';
+import { km, hasPos, roughMin, coversOf, kindsOf, isLong, KIND } from '../public/js/stay.js';
 
-import { daySlots, dayStartOf } from '../public/js/frame.js';
-import { timingOf, dayScore, timeScore, wants, isStay } from '../public/js/timing.js';
-
-const R = 6371;
-export function km(a, b) {
-  const toRad = (d) => (d * Math.PI) / 180;
-  const dLat = toRad(b.lat - a.lat), dLng = toRad(b.lng - a.lng);
-  const h = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(h));
-}
-
-const DURATION = { Essen: 1.25, Café: 0.75, Sehen: 1.25, Shopping: 2, Kultur: 2.5, Natur: 1.5, Nachts: 2, Weihnachten: 1 };
-const OUTLIER_KM = 2.5;     // so weit weg vom nächsten anderen Ort gilt als Ausreißer
-const LATEST_END = 23;      // später endet kein vorgeschlagener Stopp
-const ABSTECHER_FROM = 17.5;
-const LUNCH = 11.5;
-
-const hasPos = (p) => Number.isFinite(p.lat) && Number.isFinite(p.lng);
-const dur = (p) => p.hours || DURATION[p.cat] || 1.25;
-// Wegezeit in Minuten. Mit Fahrplan-Router (tt) echte U-Bahn- bzw. Fußwege, sonst eine Schätzung aus der Entfernung.
-// tt(a, b, date) → Minuten oder null (Ort außerhalb des Netzes)
-export function minutes(a, b, tt, date) {
-  if (!a || !b || !hasPos(a) || !hasPos(b)) return 15;
-  const m = tt ? tt(a, b, date) : null;
-  if (m != null) return m;
-  const k = km(a, b);
-  return k < 1 ? k * 12.5 : 12 + Math.min(75, k * 4.8);
-}
-// Wegezeit in Stunden mit etwas Puffer
-const travelOf = (tt, date) => (a, b) => (a && b && hasPos(a) && hasPos(b) ? minutes(a, b, tt, date) / 60 + 0.1 : 0.25);
+export { SLOTS, km };
 const toH = (t) => { const [h, m] = String(t).split(':').map(Number); return h + m / 60; };
-
-export function findOutliers(candidates, others = []) {
-  const all = [...candidates, ...others.filter(hasPos)];
-  return new Set(candidates.filter((p) => {
-    const nn = Math.min(Infinity, ...all.filter((q) => q.id !== p.id).map((q) => km(p, q)));
-    return all.length > 2 && nn > OUTLIER_KM;
-  }).map((p) => p.id));
-}
-
-// places: [{id, lat, lng, cat, hearts, day, time, hours}], days: ['YYYY-MM-DD', ...]
-export function suggestPlan(places, days, { perDay = 6, lightDays = [], dayStart = {}, home = null, tt = null } = {}) {
-  const planned = new Map(days.map((d) => [d, places.filter((p) => p.day === d)]));
-  const cap = new Map(days.map((d) => [d, Math.max(0, (lightDays.includes(d) ? 2 : perDay) - planned.get(d).length)]));
-  const open = days.filter((d) => cap.get(d) > 0);
-  if (!open.length) return [];
-  const total = open.reduce((n, d) => n + cap.get(d), 0);
-
-  const candidates = places.filter((p) => !p.day && hasPos(p)).sort((a, b) => (b.hearts || 0) - (a.hearts || 0));
-  const outliers = findOutliers(candidates, places.filter((p) => p.day));
-  const pool = candidates.filter((p) => !outliers.has(p.id)).slice(0, total);
-
-  const out = [];
-  const dayEnd = new Map();   // Ende des letzten vorgeschlagenen Stopps je Tag
-  const dayCenter = new Map();
-
-  if (pool.length) {
-    // Startzentren: bereits geplante Orte eines Tages, sonst weit auseinanderliegende Ideen (ohne Ausreißer)
-    const centers = [];
-    for (const d of open) {
-      const pl = planned.get(d).filter(hasPos);
-      if (pl.length) centers.push(mean(pl));
-    }
-    while (centers.length < open.length) {
-      let best = null, bestD = -1;
-      for (const p of pool) {
-        const dist = centers.length ? Math.min(...centers.map((c) => km(c, p))) : (p.hearts || 0);
-        if (dist > bestD) { bestD = dist; best = p; }
-      }
-      centers.push({ lat: best.lat, lng: best.lng });
-    }
-
-    let assign = new Map();
-    for (let iter = 0; iter < 12; iter++) {
-      assign = new Map(open.map((d) => [d, []]));
-      const pairs = [];
-      pool.forEach((p) => open.forEach((d, i) => pairs.push([km(centers[i], p), p, d])));
-      pairs.sort((a, b) => a[0] - b[0]);
-      const done = new Set();
-      for (const [, p, d] of pairs) {
-        if (done.has(p.id) || assign.get(d).length >= cap.get(d)) continue;
-        assign.get(d).push(p);
-        done.add(p.id);
-      }
-      open.forEach((d, i) => {
-        const all = [...assign.get(d), ...planned.get(d).filter(hasPos)];
-        if (all.length) centers[i] = mean(all);
-      });
-    }
-
-    open.forEach((d, i) => {
-      const travel = travelOf(tt, d);
-      dayCenter.set(d, centers[i]);
-      const blocked = fixedBlocks(planned.get(d));
-      let t = dayStart[d] ?? 9.5;
-      let prev = home && hasPos(home) ? home : null; // jeder Tag beginnt an der Unterkunft
-      let ord = planned.get(d).length;
-      // Cafés morgens zuerst, Restaurants frühestens mittags (sonst der nächste andere Ort vorgezogen)
-      const queue = route(assign.get(d), planned.get(d), home, (a, b) => minutes(a, b, tt, d)).sort((a, b) => (b.cat === 'Café') - (a.cat === 'Café'));
-      while (queue.length) {
-        let k = 0;
-        if (queue[0].cat === 'Essen' && t < LUNCH) { const alt = queue.findIndex((q) => q.cat !== 'Essen'); if (alt > 0) k = alt; }
-        const p = queue.splice(k, 1)[0];
-        t += prev ? travel(prev, p) : 0;
-        const slot = fit(t, dur(p), blocked);
-        if (slot === null) continue; // passt nicht mehr in den Tag, bleibt in den Ideen
-        out.push({ id: p.id, day: d, time: fmt(slot), ord: ++ord });
-        t = slot + dur(p);
-        prev = p;
-      }
-      dayEnd.set(d, { t, prev, ord });
-    });
-  }
-
-  // Abstecher: je Tag höchstens einer, nicht an Anreise- oder Abreisetag, beliebteste zuerst
-  const used = new Set();
-  for (const p of candidates.filter((x) => outliers.has(x.id))) {
-    const options = days.filter((d) => !lightDays.includes(d) && !used.has(d))
-      .map((d) => ({ d, c: dayCenter.get(d) || mean(planned.get(d).filter(hasPos)) || p }))
-      .sort((a, b) => km(a.c, p) - km(b.c, p));
-    for (const { d } of options) {
-      const travel = travelOf(tt, d);
-      const end = dayEnd.get(d) || { t: dayStart[d] ?? 9.5, prev: null, ord: planned.get(d).length };
-      const start = Math.max(ABSTECHER_FROM, end.t + travel(end.prev, p));
-      const slot = fit(start, dur(p), fixedBlocks(planned.get(d)), travel(end.prev, p));
-      if (slot === null) continue;
-      out.push({ id: p.id, day: d, time: fmt(slot), ord: end.ord + 1, note: 'Abstecher, etwas weiter weg' });
-      used.add(d);
-      break;
-    }
-  }
-  return out;
-}
-
-// Feste Termine als belegte Zeitfenster (mit Puffer für den Weg dorthin)
-function fixedBlocks(list) {
-  return list.filter((p) => p.time).map((p) => [toH(p.time) - 0.5, toH(p.time) + dur(p)]);
-}
-// Frühester Beginn ab t, der weder mit festen Terminen kollidiert noch zu spät endet
-function fit(t, d, blocked, gap = 0) {
-  let s = t;
-  for (let guard = 0; guard < 20; guard++) {
-    const hit = blocked.find(([a, b]) => s < b && s + d > a);
-    if (!hit) break;
-    s = hit[1] + Math.max(gap, 0.25);
-  }
-  return s + d > LATEST_END ? null : s;
-}
-
-function mean(ps) {
-  if (!ps.length) return null;
-  return { lat: ps.reduce((n, p) => n + p.lat, 0) / ps.length, lng: ps.reduce((n, p) => n + p.lng, 0) / ps.length };
-}
-function fmt(h) {
-  const q = Math.round(h * 4) / 4;
-  const hh = Math.min(23, Math.floor(q)), mm = Math.round((q - Math.floor(q)) * 60);
-  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
-}
-// Reihenfolge nach dem jeweils nächsten Ort. Start: ein schon geplanter Ort des Tages, sonst die Unterkunft, sonst der westlichste.
-function route(stops, fixed, home = null, cost = km) {
-  if (stops.length < 2) return stops;
-  const rest = [...stops];
-  const startFrom = fixed.find(hasPos) || (home && hasPos(home) ? home : null);
-  let cur = startFrom || rest.reduce((a, b) => (b.lng < a.lng ? b : a));
-  const out = [];
-  if (!startFrom) { out.push(cur); rest.splice(rest.indexOf(cur), 1); }
-  while (rest.length) {
-    let bi = 0;
-    rest.forEach((p, i) => { if (cost(cur, p) < cost(cur, rest[bi])) bi = i; });
-    cur = rest.splice(bi, 1)[0];
-    out.push(cur);
-  }
-  return out;
-}
-
-// ---------- Tagesgerüst: Frühstück, Vormittag, Mittag, Nachmittag, Abend ----------
-// Statt minutengenauer Zeiten bekommt jeder Tag fünf lockere Abschnitte. Für freie Abschnitte schlägt die App
-// je einen Ort vor (plus zwei Alternativen), passend zur Gegend des Tages und nach Herzen sortiert.
-
-export const SLOTS = ['frueh', 'vormittag', 'mittag', 'nachmittag', 'abend'];
 export function slotOfTime(t) {
   const h = toH(t);
   return h < 10.5 ? 'frueh' : h < 12 ? 'vormittag' : h < 14.5 ? 'mittag' : h < 17.5 ? 'nachmittag' : 'abend';
 }
 export const slotOf = (p) => (SLOTS.includes(p.slot) ? p.slot : p.time ? slotOfTime(p.time) : null);
 
-const EVENING = /christmas|weihnacht|lichter|lights|rockefeller|rooftop|dach|bar\b|show|broadway|times square/i;
+// ---------- Was passt wann ----------
+const EVENING = /rooftop|dach|bar\b|show|broadway|times square/i;
+const XMAS = /christmas|weihnacht|lichter|lights|rockefeller/i, winter = (d) => ['11', '12', '01'].includes(d.slice(5, 7)); // Lichter gibt es nur im Winter
+const BREAKFAST = /frühstück|brunch|waff|pancake|bagel|rund um die uhr/i;
+const MARKET = /market|markt|mercado|marché/i;
+const HEARTY = /pizza|burger|sushi/i; // steht oft als Café drin, ist aber kein Frühstück
+const text = (p) => `${p.title} ${p.blurb || ''} ${p.note || ''}`;
+const sight = (p) => ['Sehen', 'Natur', 'Kultur', 'Shopping'].includes(p.cat) || MARKET.test(p.title);
 const FIT = {
-  frueh: (p) => (p.cat === 'Café' ? 3 : 0),
-  vormittag: (p) => (['Sehen', 'Natur', 'Kultur', 'Shopping'].includes(p.cat) ? 2 : p.cat === 'Weihnachten' ? 1 : 0),
+  frueh: (p) => (p.cat === 'Café' ? (HEARTY.test(text(p)) ? 0 : 3) : p.cat === 'Essen' && BREAKFAST.test(text(p)) ? 2 : 0),
+  vormittag: (p) => (sight(p) ? 2 : p.cat === 'Weihnachten' ? 1 : 0),
   mittag: (p) => (p.cat === 'Essen' ? 3 : p.cat === 'Café' ? 1 : 0),
-  nachmittag: (p) => (['Sehen', 'Shopping', 'Kultur', 'Weihnachten', 'Natur'].includes(p.cat) ? 2 : p.cat === 'Café' ? 1 : 0),
-  abend: (p) => (p.cat === 'Nachts' ? 3 : 0) + (p.cat === 'Essen' ? 2 : 0) + (EVENING.test(`${p.title} ${p.note || ''}`) ? 2 : 0),
+  nachmittag: (p) => (sight(p) || p.cat === 'Weihnachten' ? 2 : p.cat === 'Café' ? 1.5 : 0),
+  abend: (p, d) => { const t = `${p.title} ${p.note || ''}`; return (p.cat === 'Nachts' ? 3 : 0) + (p.cat === 'Essen' ? 2 : 0) + (EVENING.test(t) || (winter(d) && XMAS.test(t)) ? 2 : 0); },
 };
-export const slotFit = (p, slot) => FIT[slot](p);
-
-// Welche Abschnitte ein Tag hat: Anreise nur abends, Abreise nur bis mittags
-// Freie Abschnitte je Tag: hängen am Anreisetag von der Landung, am Abreisetag vom Abflug ab (siehe frame.js)
-export { daySlots };
-
 // Bei Regen oder Schnee (laut Vorhersage) lieber drinnen
 const WET_FIT = { Natur: -2, Weihnachten: -1, Kultur: 1, Shopping: 1, Café: 1, Essen: 1 };
+const NO_STOP = /^\s*(flug|rückflug|hinflug|flight)\b/i;
 
-const MUST = 4;  // ab hier: "Machen wir" (weightOf in votes.js)
-const FAR = 60;  // weiter als so viele Minuten zählt der Weg nicht mehr, sonst fällt Entferntes immer heraus
-// Was die Kurzinfo vom Ort hält, entscheidet nur zwischen sonst gleich Beliebten
+// ---------- Punkte ----------
+const MUST = 4; // ab hier "Machen wir" (weightOf in votes.js)
+const wish = (w) => (w >= MUST ? 26 + 6 * w :  w >= 2 ? 2 + 2.5 * w : 1.5 * w); // offene Stimmen zählen deutlich weniger
 const VERDICT = { top: 1, meh: -1.5 };
+const way = (min) => min * 0.1 + Math.max(0, min - 20) * 0.1; // lange Wege tun mehr weh
+const ROUNDS = 4, STEPS = 4800; // Tauschschritte je freiem Abschnitt
+const SAME_DAY = 4, CAFE_AGAIN = 1.5, SAME_TRIP = 1.5;
+const POOL = 60, NEAR_CAFES = 6;
+// Halbtagesziele fangen früh an, sonst ist die Hälfte zu, wenn man ankommt
+const BIG_START = { frueh: 1, vormittag: 3, mittag: -8, nachmittag: -18, abend: -30 };
 
-// Die Gegenden stehen fest, aber nicht, welche an welchem Tag dran ist: so tauschen, dass Wochentage passen
-// (Samstagsmarkt am Samstag, nichts am Ruhetag). Tage mit festen Stopps, An- und Abreise bleiben, wie sie sind.
-function swapDays(groups, days, places, byId, timing) {
-  const free = days.slice(1, -1).filter((d) => !places.some((p) => p.day === d));
-  const worth = (ids, d) => [...ids].reduce((n, id) => n + (dayScore(timing.get(id), d) ?? -12) * (1 + (byId.get(id).hearts || 0) / 3), 0);
-  for (let again = true, i = 0; again && i < 20; i++) {
-    again = false;
-    for (const a of free) for (const b of free) {
-      if (a >= b) continue;
-      const A = groups.get(a), B = groups.get(b);
-      if (worth(B, a) + worth(A, b) > worth(A, a) + worth(B, b) + 0.01) { groups.set(a, B); groups.set(b, A); again = true; }
-    }
-  }
+const weekend = (d) => [0, 6].includes(new Date(`${d}T12:00:00Z`).getUTCDay()); // dort ist es dann am vollsten
+
+function randomOf(seed) { // mulberry32
+  let a = seed;
+  return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 
-// "Machen wir" zuerst: Jeder dieser Orte sucht sich seinen besten freien Abschnitt über alle Tage. Dran ist jeweils der,
-// für den am meisten auf dem Spiel steht (großer Abstand zum zweitbesten Platz), so nimmt keiner einem anderen den
-// einzigen passenden Abend weg. Rückgabe: Map "Tag Abschnitt" -> id
-function placeMusts(places, days, { groups, timing, start, end, frame, home, wet }) {
-  const open = days.flatMap((d) => {
-    const filled = new Set(places.filter((p) => p.day === d).map(slotOf));
-    return daySlots(d, { start, end, frame }).filter((s) => !filled.has(s)).map((s) => [d, s]);
+// all: Orte mit hearts (Gewicht aus der Abstimmung). tt(a, b, tag): Minuten laut Fahrplan oder null.
+// replan: schon Eingeplantes darf umziehen, außer es ist gebucht, hat eine Uhrzeit oder liegt vor `today`.
+// Rückgabe: { tag: { abschnitt: { pick, alts, leg, covers } } }, leg: Minuten Weg vom Stopp davor
+export function draftPlan(all, days, { start, end, home = null, tt = null, frame = null, wet = {}, replan = false, today = '', seed = 7, onScore = null } = {}) {
+  const stays = (p) => p.day && (!replan || p.booked || p.time || p.day < today);
+  const fixed = all.filter(stays), base = hasPos(home) ? home : null;
+
+  // --- freie Abschnitte ---
+  const plan = days.map((d) => {
+    const here = fixed.filter((p) => p.day === d), slots = daySlots(d, { start, end, frame });
+    const at = Object.fromEntries(SLOTS.map((s) => [s, here.filter((p) => slotOf(p) === s)]));
+    const gone = new Set(here.flatMap((p) => coversOf(p, slotOf(p), base)));
+    return { d, at, shown: SLOTS.filter((s) => slots.includes(s) || at[s].length), free: slots.filter((s) => !at[s].length && !gone.has(s) && !(d < today)) };
   });
-  const center = new Map(days.map((d) => [d, mean(places.filter((p) => hasPos(p) && (p.day === d || groups.get(d).has(p.id))))]));
-  // weit draußen: gehört zu keiner Gegend und kommt erst nach den anderen dran, damit es keinen vollen Tag zerreißt
-  const wide = (p) => hasPos(p) && days.every((d) => !center.get(d) || km(center.get(d), p) > 6);
-  const value = (p, d, slot) => {
-    const t = timing.get(p.id), when = timeScore(t, d, slot);
-    const fit = slotFit(p, slot) || (wants(t, slot) ? 1.5 : 0);
-    if (!fit || when === null) return -Infinity;
-    const c = d === end && home && hasPos(home) ? home : center.get(d); // am Abreisetag nichts Weites
-    const near = c && hasPos(p) ? Math.min(d === end ? 30 : 6, km(c, p)) * 0.5 : 1;
-    return fit * 2 + when * 1.5 + (wet[d] ? WET_FIT[p.cat] || 0 : 0) * 2 + (groups.get(d).has(p.id) && !wide(p) ? 2 : 0) - near;
-  };
-  const rest = new Set(places.filter((p) => !p.day && (p.hearts || 0) >= MUST));
-  const taken = new Map();
-  while (rest.size) {
-    let next = null;
-    for (const p of rest) {
-      const v = open.filter(([d, s]) => !taken.has(`${d} ${s}`)).map(([d, s]) => [value(p, d, s), `${d} ${s}`]).filter(([x]) => x > -Infinity).sort((a, b) => b[0] - a[0]);
-      if (!v.length) { rest.delete(p); continue; }
-      const stake = (v[1] ? v[0][0] - v[1][0] : 20) + p.hearts * 2 - (wide(p) ? 8 : 0);
-      if (!next || stake > next.stake) next = { p, stake, at: v[0][1] };
-    }
-    if (!next) break;
-    taken.set(next.at, next.p.id);
-    rest.delete(next.p);
-  }
-  return taken;
-}
+  const open = plan.flatMap((x, i) => x.free.map((slot) => ({ day: i, slot })));
+  const out = Object.fromEntries(days.map((d) => [d, {}]));
+  if (!open.length) return out;
+  const indexAt = new Map(open.map((o, i) => [`${o.day}${o.slot}`, i]));
 
-export function draftPlan(all, days, { start, end, home = null, tt = null, frame = null, wet = {} } = {}) {
-  const places = all.filter((p) => p.day || (p.hearts || 0) >= 2 || !isStay(p));
-  const timing = new Map(places.map((p) => [p.id, timingOf(p)]));
-  // Gegenden der Tage aus dem Tagesvorschlag (nahe Orte zusammen, Ausreißer als Abstecher)
-  const groups = new Map(days.map((d) => [d, new Set()]));
-  for (const m of suggestPlan(places, days, { perDay: 5, lightDays: [start, end].filter(Boolean), dayStart: start ? dayStartOf(frame, start) : {}, home, tt })) {
-    groups.get(m.day)?.add(m.id);
-  }
-  const byId = new Map(places.map((p) => [p.id, p]));
-  swapDays(groups, days, places, byId, timing);
-  const used = new Set(places.filter((p) => p.day).map((p) => p.id));
-  const out = {};
-  const taken = placeMusts(places, days, { groups, timing, start, end, frame, home, wet });
-  taken.forEach((id) => used.add(id));
-  for (const d of days) {
-    const onDay = places.filter((p) => p.day === d);
-    const filled = new Set(onDay.map(slotOf).filter(Boolean));
-    // Abreisetag: nichts Weites mehr, die Gegend ist die rund um die Unterkunft
-    const leaving = d === end && home && hasPos(home);
-    if (leaving) groups.set(d, new Set());
-    const group = [...groups.get(d)].map((id) => byId.get(id)).filter(Boolean);
-    const center = leaving ? home : mean([...onDay, ...group].filter(hasPos)) || mean(places.filter(hasPos));
-    out[d] = {};
-    // Route: jeder Abschnitt möglichst nah am vorigen Stopp und am nächsten festen Termin.
-    // Der Tag beginnt und endet an der Unterkunft.
-    const slots = daySlots(d, { start, end, frame });
-    const fixedAt = (slot) => onDay.find((p) => slotOf(p) === slot && hasPos(p)) || (hasPos(byId.get(taken.get(`${d} ${slot}`)) || {}) ? byId.get(taken.get(`${d} ${slot}`)) : undefined);
-    const homePos = home && hasPos(home) ? home : null;
-    let prev = homePos;
-    for (const [si, slot] of slots.entries()) {
-      if (filled.has(slot)) { prev = fixedAt(slot) || prev; continue; }
-      // danach nur noch Feststehendes oder nichts mehr: zurück Richtung Unterkunft denken
-      const laterOpen = slots.slice(si + 1).some((s) => !filled.has(s));
-      const nextFixed = slots.slice(si + 1).map(fixedAt).find(Boolean) || (laterOpen ? null : homePos);
-      const score = (p) => {
-        const t = timing.get(p.id), when = timeScore(t, d, slot); // aus Notiz, Kurzinfo und Öffnungszeiten
-        const fit = slotFit(p, slot) || (wants(t, slot) ? 1.5 : 0);
-        if (!fit || when === null) return -Infinity;
-        const rain = wet[d] ? WET_FIT[p.cat] || 0 : 0;
-        const dist = center && hasPos(p) ? km(center, p) : 3;
-        if (!groups.get(d).has(p.id) && dist > 3 && !(dayScore(t, d) > 0)) return -Infinity; // nur Orte in der Gegend des Tages
-        // Frühstück und Abend lieber in der Nähe der Unterkunft
-        const nearHome = home && hasPos(home) && hasPos(p) && (slot === 'frueh' || slot === 'abend') ? minutes(home, p, tt, d) * 0.035 : 0;
-        // Wegezeit vom vorigen Stopp und zum nächsten festen Termin (Minuten)
-        const leg = hasPos(p) ? (prev ? Math.min(FAR, minutes(prev, p, tt, d)) * 0.045 : 0) + (nextFixed ? Math.min(FAR, minutes(nextFixed, p, tt, d)) * 0.03 : 0) : 1;
-        return (fit + rain) * 2 + (p.hearts || 0) * 1.5 + when + (VERDICT[p.blurb_v] || 0) + (groups.get(d).has(p.id) ? 2 : 0) - Math.min(6, dist) * 0.4 - nearHome - leg;
-      };
-      const ranked = places.filter((p) => !p.day && !used.has(p.id))
-        .map((p) => [score(p), p]).filter(([s]) => s > -Infinity)
-        .sort((a, b) => b[0] - a[0]).map(([, p]) => p.id);
-      const first = taken.get(`${d} ${slot}`);
-      if (first) ranked.unshift(first);
-      if (!ranked.length) continue;
-      used.add(ranked[0]);
-      out[d][slot] = { pick: ranked[0], alts: ranked.slice(1, 3) };
-      if (hasPos(byId.get(ranked[0]))) prev = byId.get(ranked[0]);
+  // --- Kandidaten: wo keiner hinwill, nur wenn es sonst zu wenig gibt ---
+  let pool = all.filter((p) => !stays(p) && !NO_STOP.test(p.title || '') && ((p.hearts || 0) >= 2 || !isStay(p)));
+  const wanted = pool.filter((p) => p.hearts > 0);
+  if (wanted.length >= open.length) pool = wanted;
+  const ranked = pool.map((p) => ({ p, w: (p.hearts || 0) + (VERDICT[p.blurb_v] || 0) * 0.1 + ((p.g?.rating || 4.3) - 4.3) * 0.2 })).sort((a, b) => b.w - a.w).map((x) => x.p);
+  // Frühstück beim Hotel muss immer zur Wahl stehen, auch wenn die Liste lang ist
+  const nearHotel = base ? ranked.slice(POOL).filter((p) => p.cat === 'Café' && hasPos(p) && km(base, p) < 1).slice(0, NEAR_CAFES) : [];
+  pool = [...ranked.slice(0, POOL), ...nearHotel];
+
+  // --- Wert jedes Orts in jedem Abschnitt, -Infinity: geht nicht ---
+  const value = pool.map((p) => {
+    const t = timingOf(p), own = wish(p.hearts || 0) + (VERDICT[p.blurb_v] || 0) + Math.max(-1, Math.min(0.7, (p.g?.rating || 4.3) - 4.3)) - (hasPos(p) ? 0 : 1);
+    const big = isLong(p, base);
+    return open.map(({ day, slot }) => {
+      const d = days[day], when = timeScore(t, d, slot), fit = FIT[slot](p, d) || (wants(t, slot) && !(slot === 'vormittag' && p.cat === 'Café') ? 1.5 : 0);
+      if (!fit || when === null) return -Infinity;
+      if (big && (d === start || d === end)) return -Infinity; // Halbtagesausflüge nicht zwischen Flug und Koffer
+      return own + fit * 1.2 + when + (wet[d] ? WET_FIT[p.cat] || 0 : 0) + (big ? BIG_START[slot] - (weekend(d) ? 2 : 0) : 0);
+    });
+  });
+  const covers = pool.map((p) => open.map(({ slot }) => coversOf(p, slot, base)));
+
+  // --- Wege, jedes Paar nur einmal gerechnet ---
+  const everyone = [base, ...fixed, ...pool], N = everyone.length, first = 1 + fixed.length; // pool[x] hat die Nummer first + x
+  const no = new Map(everyone.map((p, i) => [p, i])), placed = everyone.map((p) => hasPos(p)), ways = new Float64Array(N * N).fill(-1);
+  const min = (i, j) => {
+    if (i === j) return 0;
+    if (!placed[i] || !placed[j]) return 15;
+    const k = i < j ? i * N + j : j * N + i;
+    if (ways[k] < 0) ways[k] = tt?.(everyone[i], everyone[j], days[0]) ?? roughMin(everyone[i], everyone[j]);
+    return ways[k];
+  };
+  const kindNo = [[], ...[...fixed, ...pool].map((p) => kindsOf(p).map((k) => KIND.indexOf(k)))];
+
+  // --- Punktzahl eines Tages: Wünsche, Wege als Runde ab der Unterkunft, Abwechslung ---
+  const has = open.map(() => -1); // Abschnitt -> Index im pool
+  const whereIs = pool.map(() => -1);
+  // je Tag die Abschnitte der Reihe nach: Nummern der festen Stopps und der freie Platz (-1: keiner)
+  const lines = plan.map(({ at, shown }, i) => shown.map((s) => ({ s, at: at[s].map((p) => no.get(p)), o: indexAt.get(`${i}${s}`) ?? -1 })));
+  const long = everyone.map((p) => Boolean(p && p !== base && isLong(p, base)));
+  const cafe = everyone.map((p) => p?.cat === 'Café');
+  const dayCount = new Int8Array(KIND.length), tripCount = new Int8Array(KIND.length);
+  function dayPoints(i) {
+    const far = days[i] === end ? 1.6 : 1; // am Abreisetag nichts Weites
+    let sum = 0, prev = base ? 0 : -1, blocked = 0, cafes = 0;
+    dayCount.fill(0);
+    // Frühstück ohne Umweg, erst recht vor einem Halbtagesausflug
+    const early = lines[i].some(({ at, o }) => at.some((n) => long[n]) || (o >= 0 && has[o] >= 0 && long[first + has[o]])) ? 3.5 : 1.4;
+    const visit = (n, s) => {
+      if (placed[n]) { if (prev >= 0) sum -= way(min(prev, n)) * far * (s === 'frueh' ? early : 1); prev = n; }
+      for (const k of kindNo[n]) if (dayCount[k]++) sum -= SAME_DAY;
+      if (cafe[n] && cafes++) sum -= CAFE_AGAIN * (cafes - 1);
+    };
+    for (const { s, at, o } of lines[i]) {
+      for (const n of at) visit(n, s);
+      if (o < 0 || has[o] < 0) continue;
+      sum += value[has[o]][o];
+      for (const c of covers[has[o]][o]) blocked |= 1 << SLOTS.indexOf(c);
+      visit(first + has[o], s);
     }
+    if (blocked) for (const { s, at, o } of lines[i]) if (blocked & (1 << SLOTS.indexOf(s)) && (at.length || (o >= 0 && has[o] >= 0))) sum -= 1000;
+    if (base && prev > 0) sum -= way(min(prev, 0)) * 0.5 * far;
+    return sum;
   }
+  const again = () => {
+    let sum = 0;
+    tripCount.fill(0);
+    for (let n = 1; n < first; n++) for (const k of kindNo[n]) tripCount[k]++;
+    for (const x of has) if (x >= 0) for (const k of kindNo[first + x]) if (tripCount[k]++) sum -= SAME_TRIP;
+    return sum;
+  };
+  const points = days.map((_, i) => dayPoints(i));
+  let total = points.reduce((a, b) => a + b, 0) + again();
+
+  // Ort x in Abschnitt o legen (x = -1: leeren). Wer dort war, rückt auf den alten Platz von x, wenn er dort passt.
+  function put(o, x) {
+    const old = has[o], from = x >= 0 ? whereIs[x] : -1;
+    if (from === o || (x < 0 && old < 0)) return null;
+    has[o] = x; if (x >= 0) whereIs[x] = o;
+    if (from >= 0) has[from] = old >= 0 && value[old][from] > -Infinity ? old : -1;
+    if (old >= 0) whereIs[old] = from >= 0 && has[from] === old ? from : -1;
+    const a = open[o].day, b = from >= 0 ? open[from].day : a, pa = points[a], pb = points[b], t0 = total;
+    points[a] = dayPoints(a); if (b !== a) points[b] = dayPoints(b);
+    total = points.reduce((p, q) => p + q, 0) + again();
+    return { gain: total - t0, undo: () => { has[o] = old; if (from >= 0) has[from] = x; if (x >= 0) whereIs[x] = from; if (old >= 0) whereIs[old] = o; points[a] = pa; points[b] = pb; total = t0; } };
+  }
+
+  // Zwei ganze Tage tauschen, Abschnitt für Abschnitt. Nur wenn jeder Ort auch am anderen Tag geht.
+  function swapDays(a, b) {
+    if (a === b) return null;
+    const pairs = SLOTS.map((s) => [indexAt.get(`${a}${s}`), indexAt.get(`${b}${s}`)]).filter(([p, q]) => p !== undefined && q !== undefined);
+    if (!pairs.length || pairs.some(([p, q]) => (has[p] >= 0 && value[has[p]][q] === -Infinity) || (has[q] >= 0 && value[has[q]][p] === -Infinity))) return null;
+    const flip = () => pairs.forEach(([p, q]) => { [has[p], has[q]] = [has[q], has[p]]; if (has[p] >= 0) whereIs[has[p]] = p; if (has[q] >= 0) whereIs[has[q]] = q; });
+    const pa = points[a], pb = points[b], t0 = total;
+    flip(); points[a] = dayPoints(a); points[b] = dayPoints(b); total += points[a] + points[b] - pa - pb;
+    return { gain: total - t0, undo: () => { flip(); points[a] = pa; points[b] = pb; total = t0; } };
+  }
+
+  const fits = open.map((_, o) => pool.map((_, x) => x).filter((x) => value[x][o] > -Infinity));
+  const rnd = randomOf(seed), pick = (n) => Math.floor(rnd() * n), steps = Math.min(120000, open.length * STEPS);
+  const settle = (to) => {
+    to.forEach((x, o) => { has[o] = x; }); whereIs.fill(-1); has.forEach((x, o) => { if (x >= 0) whereIs[x] = o; });
+    days.forEach((_, i) => { points[i] = dayPoints(i); }); total = points.reduce((p, q) => p + q, 0) + again();
+  };
+  let best = [...has], bestTotal = total, last = 0;
+  for (let i = 0; i < steps; i++) {
+    // mehrere Durchgänge: erst grob über die ganze Reise, dann immer wieder vom besten Stand aus aufwärmen
+    const round = Math.floor((i / steps) * ROUNDS), t = (i / steps) * ROUNDS - round, heat = (round ? 11 : 20) * (1 - t) ** 2 + 0.05;
+    if (round !== last) { last = round; settle(best); }
+    let m;
+    if (rnd() < 0.06) m = swapDays(pick(days.length), pick(days.length));
+    else {
+      const o = pick(open.length);
+      if (!fits[o].length) continue;
+      // Beliebte öfter probieren: die Liste ist nach Gewicht sortiert
+      m = put(o, rnd() < 0.08 ? -1 : fits[o][Math.floor(rnd() ** 1.7 * fits[o].length)]);
+    }
+    if (!m) continue;
+    if (m.gain < 0 && rnd() >= Math.exp(m.gain / heat)) { m.undo(); continue; }
+    if (total > bestTotal + 1e-9) { bestTotal = total; best = [...has]; }
+  }
+  settle(best);
+  // Feinschliff: jeder einzelne Tausch, solange einer etwas bringt
+  for (let better = true, n = 0; better && n < 6; n++) {
+    better = false;
+    for (let o = 0; o < open.length; o++) for (const x of [-1, ...fits[o]]) { const m = put(o, x); if (m) { if (m.gain > 0.01) better = true; else m.undo(); } }
+  }
+
+  onScore?.(total);
+
+  // --- Ergebnis: je Abschnitt der Ort und zwei Alternativen, die an dieser Stelle am besten passen ---
+  plan.forEach(({ d }, i) => {
+    let prev = base ? 0 : -1;
+    const gone = new Set(lines[i].flatMap(({ o }) => (o >= 0 && has[o] >= 0 ? covers[has[o]][o] : [])));
+    for (const { s, at, o } of lines[i]) {
+      for (const n of at) if (placed[n]) prev = n;
+      const x = o < 0 ? -1 : has[o];
+      if (x < 0 || gone.has(s)) continue;
+      const alts = fits[o].filter((y) => whereIs[y] < 0).map((y) => { const m = put(o, y), g = m.gain; m.undo(); return [g, y]; })
+        .filter(([g]) => g > -200).sort((a, b) => b[0] - a[0]).slice(0, 3).map(([, y]) => pool[y].id);
+      out[d][s] = { pick: pool[x].id, alts, leg: prev >= 0 && placed[first + x] ? Math.round(min(prev, first + x)) : null, ...(covers[x][o].length ? { covers: covers[x][o] } : {}) };
+      if (placed[first + x]) prev = first + x;
+    }
+  });
   return out;
 }

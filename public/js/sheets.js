@@ -1,7 +1,8 @@
 // Bottom-Sheets: Ort im Detail, neue Idee, Reisebegleiter, Tagesvorschlag, Einladungslink.
 import { esc, linkify, ICON, avatar, openSheet, closeSheet, toast, fmtChip, fmtShort, ago } from './ui.js';
 import { api, fileUrl } from './api.js';
-import { S, mutate, place, heartsOf, iHeart, commentsOf, member, me, trip, refresh, SLOTS, SLOT_LABEL, slotOf, localPlace, localHeart, matchPlaces, steps, myVote, isLater, standFor } from './state.js';
+import { S, mutate, place, heartsOf, iHeart, commentsOf, member, me, trip, refresh, SLOTS, SLOT_LABEL, slotOf, localPlace, localHeart, matchPlaces, steps, myVote, isLater, standFor, phase } from './state.js';
+import { planUi } from './plan.js';
 import { parseVote, LATER } from './votes.js';
 import { reasonFor } from './timing.js';
 import { castVote, standBox, standTag } from './vote.js';
@@ -367,30 +368,64 @@ function msgHTML(m) {
   return `<div class="msg a">${html}</div>`;
 }
 
-// ---------- Tagesvorschlag ----------
-export async function openSuggest() {
+// ---------- Reise vorplanen ----------
+// Zwei Wege: nur die Lücken füllen, oder alles neu ordnen (Gebuchtes und Uhrzeiten bleiben, der alte Plan ist zurückholbar)
+const movable = (p) => p.day && !p.booked && !p.time && p.day >= phase().today;
+export async function openSuggest(mode) {
   current = null;
+  const old = S.data.places.filter(movable);
   let draft;
-  try { draft = (await api('/plan/draft', { method: 'POST', body: {} })).draft; }
-  catch (e) { toast(e.message); return; }
-  const rows = Object.entries(draft).flatMap(([d, slots]) => Object.entries(slots).map(([slot, e]) => ({ d, slot, p: place(e.pick) }))).filter((x) => x.p);
+  const load = async (m) => (await api('/plan/draft', { method: 'POST', body: m === 'neu' ? { replan: true } : {} })).draft;
+  const count = (x) => Object.values(x).reduce((n, s) => n + Object.keys(s).length, 0);
+  let kind = mode === 'neu' ? 'neu' : 'luecken';
+  try {
+    draft = await load(kind);
+    if (!mode && !count(draft) && old.length) { kind = 'neu'; draft = await load(kind); } // keine Lücke mehr da
+  } catch (e) { toast(e.message); return; }
+  const rows = Object.entries(draft).flatMap(([d, slots]) => SLOTS.filter((s) => slots[s]).map((slot) => ({ d, slot, leg: slots[slot].leg, covers: slots[slot].covers || [], p: place(slots[slot].pick) }))).filter((x) => x.p);
   if (!rows.length) { toast('Alle Abschnitte sind schon belegt, oder es gibt keine passenden Ideen mehr.'); return; }
+  const fresh = kind === 'neu', placed = new Set(rows.map((r) => r.p.id));
+  const stays = fresh ? S.data.places.filter((p) => p.day && !movable(p)) : [];
   // "Machen wir", das trotzdem nicht untergekommen ist: sagen statt still weglassen
-  const why = (r) => reasonFor(r.p, r.d, r.slot);
-  const placed = new Set(rows.map((r) => r.p.id));
-  const left = steps() ? S.data.places.filter((p) => !p.day && !placed.has(p.id) && myVote(p.id) && standFor(p) === 'ja') : [];
+  const left = steps() ? S.data.places.filter((p) => (!p.day || (fresh && movable(p))) && !placed.has(p.id) && myVote(p.id) && standFor(p) === 'ja') : [];
+  const out = fresh ? old.filter((p) => !placed.has(p.id) && !left.includes(p)) : [];
+  const names = (list) => list.map((p) => esc(p.title)).join(', ');
+  const small = (r) => [
+    r.leg > 1 ? `${r.leg} Min. Weg` : '',
+    r.covers.length ? `dauert bis in den ${SLOT_LABEL[r.covers.at(-1)]}` : '',
+    fresh && r.p.day && (r.p.day !== r.d || slotOf(r.p) !== r.slot) ? `bisher ${fmtShort(r.p.day)}${slotOf(r.p) ? `, ${SLOT_LABEL[slotOf(r.p)]}` : ''}` : '',
+    fresh && !r.p.day ? 'neu dabei' : '',
+  ].filter(Boolean).join(' · ');
+  const line = (r) => { const why = reasonFor(r.p, r.d, r.slot), s = small(r); return `<span class="time">${SLOT_LABEL[r.slot]}</span><b>${esc(r.p.title)}${standTag(r.p)}${s ? `<small>${esc(s)}</small>` : ''}${why ? `<small>${esc(why)}</small>` : ''}</b>${sticker(r.p.cat, 'sm')}`; };
   const byDay = {};
-  rows.forEach((r) => (byDay[r.d] = byDay[r.d] || []).push(r));
+  rows.forEach((r) => (byDay[r.d] ||= []).push(r));
+  stays.forEach((p) => (byDay[p.day] ||= []).push({ fixed: true, p, d: p.day, slot: slotOf(p) }));
+  const order = (r) => (r.slot ? SLOTS.indexOf(r.slot) : 9);
   const sheet = openSheet(`
     <div class="sh-head"><h2>${ICON.spark} Reise vorplanen</h2><button class="icon" data-close aria-label="Schließen">${ICON.close}</button></div>
-    <p class="hint">Für jeden freien Abschnitt ein Vorschlag: zuerst, was ihr ${steps() ? 'unbedingt wollt' : 'am liebsten wollt'}, dann nach Gegend, Öffnungszeiten und den Tipps in Notiz und Kurzinfo. Was ihr nicht wollt, abwählen.</p>
-    ${left.length ? `<p class="hint warn">Kein passender Platz mehr für: ${left.map((p) => esc(p.title)).join(', ')}.</p>` : ''}
-    ${Object.entries(byDay).map(([d, list]) => `<div class="sug-day"><h4>${fmtShort(d)}</h4>
-      ${list.map((r) => `<label class="sug"><input type="checkbox" checked data-id="${r.p.id}" data-day="${r.d}" data-slot="${r.slot}"><span class="time">${SLOT_LABEL[r.slot]}</span><b>${esc(r.p.title)}${standTag(r.p)}${why(r) ? `<small>${esc(why(r))}</small>` : ''}</b>${sticker(r.p.cat, 'sm')}</label>`).join('')}</div>`).join('')}
-    <button class="btn primary big" data-apply>${ICON.check}Übernehmen</button>`, { tall: true });
-  sheet.querySelector('[data-apply]').addEventListener('click', async () => {
-    const moves = [...sheet.querySelectorAll('input[data-id]:checked')].map((c) => ({ id: c.dataset.id, day: c.dataset.day, slot: c.dataset.slot }));
-    try { const r = await mutate('/plan/apply', { method: 'POST', body: { moves } }); closeSheet(); toast(`${r.applied} Orte eingeplant`); } catch (e) { toast(e.message); }
+    ${old.length ? `<div class="seg wide" role="group" aria-label="Was soll geplant werden?"><button class="${fresh ? '' : 'on'}" data-mode="luecken">Lücken füllen</button><button class="${fresh ? 'on' : ''}" data-mode="neu">Alles neu ordnen</button></div>` : ''}
+    <p class="hint">${fresh ? 'Die ganze Reise neu sortiert' : 'Für jeden freien Abschnitt ein Vorschlag'}: erst Halbtagesausflüge, dann was ihr ${steps() ? 'beide wollt' : 'am liebsten wollt'}, dann was auf dem Weg liegt. Öffnungszeiten, Wochentage und die Tipps in Notiz und Kurzinfo zählen mit.${fresh ? ' Gebuchtes und alles mit Uhrzeit bleibt, wo es ist.' : ' Was ihr nicht wollt, abwählen.'}</p>
+    ${left.length ? `<p class="hint warn">Kein passender Platz für: ${names(left)}.</p>` : ''}
+    ${Object.keys(byDay).sort().map((d) => `<div class="sug-day"><h4>${fmtShort(d)}</h4>
+      ${byDay[d].sort((a, b) => order(a) - order(b)).map((r) => (r.fixed
+    ? `<div class="sug still"><span class="time">${r.p.time ? esc(r.p.time) : SLOT_LABEL[r.slot] || ''}</span><b>${esc(r.p.title)}<small>${r.p.booked ? 'gebucht, bleibt' : 'bleibt'}</small></b>${sticker(r.p.cat, 'sm')}</div>`
+    : fresh ? `<div class="sug still">${line(r)}</div>`
+      : `<label class="sug"><input type="checkbox" checked data-id="${r.p.id}" data-day="${r.d}" data-slot="${r.slot}">${line(r)}</label>`)).join('')}</div>`).join('')}
+    ${out.length ? `<p class="hint">Zurück zu den Ideen: ${names(out)}.</p>` : ''}
+    <button class="btn primary big" data-apply>${ICON.check}${fresh ? 'So machen wir es' : 'Übernehmen'}</button>`, { tall: true });
+  sheet.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => { if (b.dataset.mode !== kind) openSuggest(b.dataset.mode); }));
+  sheet.querySelector('[data-apply]').addEventListener('click', async (e) => {
+    e.currentTarget.disabled = true;
+    const moves = fresh
+      ? [...rows.map((r, i) => ({ id: r.p.id, day: r.d, slot: r.slot, ord: i + 1 })), ...old.filter((p) => !placed.has(p.id)).map((p) => ({ id: p.id, day: null }))]
+      : [...sheet.querySelectorAll('input[data-id]:checked')].map((c) => ({ id: c.dataset.id, day: c.dataset.day, slot: c.dataset.slot }));
+    const before = moves.map((m) => { const p = place(m.id); return p.day ? { id: p.id, day: p.day, slot: p.slot, time: p.time || '', ord: p.ord } : { id: p.id, day: null }; });
+    try {
+      const r = await mutate('/plan/apply', { method: 'POST', body: { moves } });
+      planUi.undo = before; closeSheet();
+      toast(fresh ? 'Neu geplant. Mit "Alter Plan" holt ihr den vorigen zurück.' : `${r.applied} Orte eingeplant`, 4000);
+      window.dispatchEvent(new Event('rb:render'));
+    } catch (err) { e.target.disabled = false; toast(err.message); }
   });
 }
 

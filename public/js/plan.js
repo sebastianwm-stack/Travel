@@ -2,7 +2,7 @@
 //  Ablauf: fünf lockere Abschnitte (Frühstück bis Abend); freie Abschnitte zeigen einen Vorschlag aus den Ideen.
 //  Karte: der Tag als Route, darunter die Stopps als wischbare Karten.
 import { esc, ICON, fmtLong, toast, openSheet, weekday, dayNum, monthName } from './ui.js';
-import { S, scoreOf, frame, trip, stopsOf, pool, defaultDay, heartsOf, commentsOf, place, mutate, SLOTS, SLOT_LABEL, slotOf, whenLabel, localPlace } from './state.js';
+import { S, scoreOf, frame, trip, stopsOf, pool, defaultDay, heartsOf, commentsOf, place, mutate, SLOTS, SLOT_LABEL, slotOf, whenLabel, localPlace, steps } from './state.js';
 import { api } from './api.js';
 import { dayChips, stopCard, sticker, avatars, empty, register, routeUrl, areaOf, photo, blurbHTML } from './components.js';
 import { thread, mountThread, openPlace, keepOpen } from './sheets.js';
@@ -11,14 +11,15 @@ import { filterButton, applyFilter } from './filter.js';
 import { tripRouter } from './transit/auto.js';
 import { londonWays } from './transit/tfl.js';
 import { walkWins } from './transit/router.js';
+import { coversOf, nextDoor } from './stay.js';
 import { km } from './transit/router.js';
 import { daySlots } from './frame.js';
-import { reasonFor } from './timing.js';
+import { reasonFor, isStay } from './timing.js';
 import { standTag } from './vote.js';
 import { mountDrag } from './drag.js';
 import { weatherLine, weatherInfo } from './weather.js';
 
-export const planUi = { day: null, mode: 'ablauf', draft: null, stamp: '', loading: false, alt: {}, skip: new Set() };
+export const planUi = { day: null, mode: 'ablauf', draft: null, stamp: '', loading: false, alt: {}, skip: new Set(), undo: null };
 let map = null;
 
 function miniCard(p, i) {
@@ -48,6 +49,7 @@ export function viewPlan() {
     </div>`;
   const tools = `<div class="plan-tools">
       <button class="btn sm" data-act="suggest">${ICON.spark}Reise vorplanen</button>
+      ${planUi.undo ? `<button class="btn sm" data-act="planUndo">${ICON.back}Alter Plan</button>` : ''}
       <button class="btn sm" data-act="pickFromPool" data-day="${d}">${ICON.heart}Aus den Ideen</button>
       <button class="btn sm" data-act="dayNotes" data-day="${d}">${ICON.chat}Notizen${notes ? ` (${notes})` : ''}</button>
     </div>`;
@@ -110,6 +112,19 @@ function suggestionFor(d, slot) {
   const list = [e.pick, ...e.alts].map(place).filter((p) => p && !p.day);
   if (!list.length) return null;
   return { p: list[(planUi.alt[key] || 0) % list.length], n: list.length };
+}
+
+// ---------- Gleich nebenan ----------
+// Was auch auf eurer Liste steht und nur ein paar Schritte neben einem Stopp des Tages liegt
+function nextDoors(d, stops) {
+  const inDraft = new Set(Object.values(planUi.draft || {}).flatMap((x) => Object.values(x).map((e) => e.pick)));
+  const from = steps() ? 2 : 1;
+  const ideas = S.data.places.filter((p) => !p.day && !inDraft.has(p.id) && !isStay(p));
+  const found = nextDoor(stops, ideas, (p) => (scoreOf(p) >= from ? scoreOf(p) : 0));
+  return (p) => {
+    const list = found.get(p.id) || [];
+    return list.length ? `<div class="nexts"><small>Gleich nebenan</small>${list.map((n) => `<button data-act="openPlace" data-id="${n.p.id}">${esc(n.p.title)}<i>${n.min} Min.</i></button>`).join('')}</div>` : '';
+  };
 }
 
 // ---------- Verschieben per Ziehen ----------
@@ -222,12 +237,18 @@ function ablauf(d) {
   const step = (p, sug, slot = slotOf(p)) => { const h = leg(last, p, d, slot, sug); if (hasCoords(p)) last = p; return h; };
   const loose = stops.filter((p) => !slotOf(p));
   let anySug = false;
-  const sections = daySlotsOf(d).map((slot) => {
+  // Vorschläge des Tages vorab, damit Belegtes und "gleich nebenan" sie mitzählen
+  const slotsToday = daySlotsOf(d), sugs = new Map(slotsToday.filter((s) => !stops.some((p) => slotOf(p) === s)).map((s) => [s, suggestionFor(d, s)]).filter(([, x]) => x));
+  const busy = new Map();
+  for (const [p, s] of [...stops.map((p) => [p, slotOf(p)]), ...[...sugs].map(([s, x]) => [x.p, s])]) for (const c of coversOf(p, s, t.hotel)) busy.set(c, p);
+  const beside = nextDoors(d, [...stops, ...[...sugs.values()].map((x) => x.p)]);
+  const sections = slotsToday.map((slot) => {
     const here = stops.filter((p) => slotOf(p) === slot);
-    let body = here.map((p) => step(p) + rowCard(p)).join('');
+    let body = here.map((p) => step(p) + rowCard(p) + beside(p)).join('');
     if (!here.length) {
-      const sg = suggestionFor(d, slot);
-      if (sg) {
+      const sg = busy.has(slot) ? null : sugs.get(slot);
+      if (busy.has(slot)) body = `<p class="slot-free">Da seid ihr bei ${esc(busy.get(slot).title)}.</p>`;
+      else if (sg) {
         anySug = true;
         const hs = heartsOf(sg.p.id), why = reasonFor(sg.p, d, slot), tag = standTag(sg.p);
         body = step(sg.p, true, slot) + `<div class="sugcard">
@@ -237,7 +258,7 @@ function ablauf(d) {
             <div class="sc-btns"><button class="btn sm primary" data-act="sugTake" data-day="${d}" data-slot="${slot}" data-id="${sg.p.id}">${ICON.check}Passt</button>
               ${sg.n > 1 ? `<button class="btn sm" data-act="sugNext" data-day="${d}" data-slot="${slot}">${ICON.refresh}Andere</button>` : ''}
               <button class="icon" data-act="sugSkip" data-day="${d}" data-slot="${slot}" aria-label="Frei lassen">${ICON.close}</button></div></div>
-        </div>`;
+        </div>${beside(sg.p)}`;
       } else {
         body = `<p class="slot-free">${planUi.loading && !planUi.draft ? 'Suche Vorschläge …' : 'Frei. Zeit zum Treibenlassen.'}</p>`;
       }
@@ -407,6 +428,10 @@ register({
     if (!moves.length) return;
     mutate('/plan/apply', { method: 'POST', body: { moves } }, (data) => moves.forEach((m) => localPlace(m.id, { day: m.day, slot: m.slot, time: '' })(data))).catch((e) => toast(e.message));
     toast(`${moves.length} Orte für ${weekday(d)} eingeplant`);
+  },
+  planUndo: async () => {
+    const moves = planUi.undo; planUi.undo = null;
+    try { await mutate('/plan/apply', { method: 'POST', body: { moves } }); toast('Euer alter Plan ist wieder da'); } catch (e) { planUi.undo = moves; toast(e.message); }
   },
   planMode: (el) => { planUi.mode = el.dataset.m; window.dispatchEvent(new Event('rb:render')); },
   pickDay: (el) => { planUi.day = el.dataset.day; if (location.hash !== '#/plan') location.hash = '#/plan'; else window.dispatchEvent(new Event('rb:render')); },
