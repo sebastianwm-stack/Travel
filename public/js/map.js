@@ -3,6 +3,7 @@
 import { CATS } from './themes.js';
 import { MAP_STYLE } from './mapstyle.js';
 import { ruleFor } from './illus.js';
+import { ICON, fmtShort } from './ui.js';
 
 let ready = null;
 export function loadMapLib() {
@@ -76,11 +77,13 @@ const svg = (icon) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor
 export function addPin(ml, map, p, label = '', { faint = false, onClick } = {}) {
   const c = pinLook(p);
   const el = document.createElement('button');
+  // Idee, die schon an einem anderen Tag steht: Punkt mit Haken
+  const planned = faint && p.day;
   el.className = `pin${faint ? ' faint' : ''}`;
   el.type = 'button';
-  el.setAttribute('aria-label', p.title);
+  el.setAttribute('aria-label', planned ? `${p.title}, geplant am ${fmtShort(p.day)}` : p.title);
   el.style.setProperty('--c', c.bg); el.style.setProperty('--t', c.fg);
-  el.innerHTML = faint ? `<span class="dot">${svg(c.icon)}</span><b class="pin-n"></b>` : `<span class="drop"><b>${svg(c.icon)}</b></span><i>${label}</i>`;
+  el.innerHTML = faint ? `<span class="dot">${svg(c.icon)}</span><b class="pin-n"></b>${planned ? `<i class="done">${ICON.check}</i>` : ''}` : `<span class="drop"><b>${svg(c.icon)}</b></span><i>${label}</i>`;
   if (faint) el.querySelector('.pin-n').textContent = p.title;
   if (onClick) el.addEventListener('click', (e) => { e.stopPropagation(); onClick(); });
   return new ml.Marker({ element: el, anchor: faint ? 'center' : 'bottom' }).setLngLat([p.lng, p.lat]).addTo(map);

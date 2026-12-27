@@ -108,7 +108,7 @@ const favCard = (p, h, all = false) => `<button class="fav has-ph" data-act="ope
 function favorites() {
   if (steps()) {
     const l = S.data.places.filter((p) => myVote(p.id) && standFor(p) === 'ja').sort((a, b) => scoreOf(b) - scoreOf(a));
-    return l.length ? `<section class="block"><div class="block-h"><h2>Machen wir</h2></div><div class="favs">${l.slice(0, 10).map((p) => favCard(p, [])).join('')}</div></section>` : '';
+    return l.length ? `<section class="block"><div class="block-h"><h2>Machen wir</h2></div><div class="favs">${l.map((p) => favCard(p, [])).join('')}</div></section>` : '';
   }
   const n = S.data.members.length;
   const ranked = S.data.places.map((p) => ({ p, h: heartsOf(p.id) })).filter((x) => x.h.length >= 2)
@@ -162,7 +162,7 @@ export function viewIdeas() {
   const synced = t.mapsSyncedAt ? `zuletzt ${ago(t.mapsSyncedAt)}` : 'noch nie abgeglichen';
   return `${top}
     <div class="page">
-      <div class="find"><input class="search" type="search" placeholder="Suchen …" value="${esc(ui.q)}" data-search aria-label="Ideen durchsuchen">${filterButton('liste')}</div>
+      <div class="find"><input class="search" type="search" placeholder="Suchen …" value="${esc(ui.q)}" data-search aria-label="Ideen durchsuchen">${filterButton()}</div>
       <div data-results>${ideasResults(list, q)}</div>
       ${t.mapsSyncedAt ? `<p class="foot">Neue Orte aus eurer Google-Maps-Liste kommen automatisch dazu. Zuletzt ${ago(t.mapsSyncedAt)}.</p>` : ''}
     </div>${askBar()}`;
@@ -174,9 +174,9 @@ function ideasList() {
   return applyFilter(listBase()).sort((a, b) => scoreOf(b) - scoreOf(a) || a.title.localeCompare(b.title, 'de'));
 }
 function ideasResults(list, q) {
-  const n = q ? 0 : filterCount();
-  const info = n ? `<p class="filter-info"><span>${list.length} ${list.length === 1 ? 'Ort' : 'Orte'}: ${esc(filterText())}</span><button class="link" data-act="clearFilter">Zurücksetzen</button></p>` : '';
-  if (!list.length) return info + empty('Nichts gefunden', q ? 'Nichts in euren Orten. Über das Plus oben suchst du am Reiseziel und legst den Ort neu an.' : n ? 'Kein Ort passt zu allen Filtern.' : 'Hier landen alle Orte, die noch keinen Tag haben.');
+  const n = q ? 0 : filterCount(), planned = list.filter((p) => p.day).length;
+  const info = n ? `<p class="filter-info"><span>${list.length} ${list.length === 1 ? 'Ort' : 'Orte'}: ${esc(filterText())}${planned ? ` (${planned} schon im Plan)` : ''}</span><button class="link" data-act="clearFilter">Zurücksetzen</button></p>` : '';
+  if (!list.length) return info + empty('Nichts gefunden', q ? 'Nichts in euren Orten. Über das Plus oben suchst du am Reiseziel und legst den Ort neu an.' : n ? 'Kein Ort passt zu allen Filtern.' : 'Hier stehen alle Orte eurer Reise.');
   return `${info}${q ? `<p class="hint">${list.length} Treffer in allen Orten, auch geplanten.</p>` : ''}<div class="ideas">${list.slice(0, ui.limit).map(ideaCard).join('')}</div>${list.length > ui.limit ? `<button class="btn wide" data-act="moreIdeas">${list.length - ui.limit} weitere zeigen</button>` : ''}`;
 }
 
@@ -412,7 +412,7 @@ register({
   showWir: () => { ui.ideasMode = 'wir'; if (location.hash === '#/ideen') window.dispatchEvent(new Event('rb:render')); else location.hash = '#/ideen'; },
   goSwipe: () => { ui.ideasMode = 'swipen'; location.hash = '#/ideen'; },
   ideasMode: (el) => { ui.ideasMode = el.dataset.m; window.dispatchEvent(new Event('rb:render')); },
-  openFilter: (el) => openFilter(el.dataset.where),
+  openFilter: () => openFilter(),
   clearFilter: () => { clearFilter(); window.dispatchEvent(new Event('rb:filter')); },
   moreIdeas: () => { ui.limit += 60; window.dispatchEvent(new Event('rb:render')); },
   relink: async (el) => {

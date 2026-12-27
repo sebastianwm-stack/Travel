@@ -127,7 +127,7 @@ export function ideaCard(p) {
   return `<article class="idea" data-act="openPlace" data-id="${p.id}" tabindex="0">
     <div class="idea-ph">${photo(p)}</div>
     <div class="idea-main">
-      <div class="card-top">${sticker(p.cat)}${p.day ? `<span class="daytag">${fmtChip(p.day)}${p.time ? ' · ' + esc(p.time) : ''}</span>` : ''}</div>
+      <div class="card-top">${sticker(p.cat)}${p.day ? `<span class="daytag plan">${ICON.check}Geplant ${fmtChip(p.day)}${p.time ? ' · ' + esc(p.time) : ''}</span>` : ''}</div>
       <h3 class="ti sm">${esc(p.title)}</h3>
       <p class="ar">${esc(p.area || '')}${by && p.source !== 'import' ? ` · von ${esc(by.name)}` : ''}</p>
       ${blurbHTML(p, 'one')}

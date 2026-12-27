@@ -2,12 +2,12 @@
 //  Ablauf: fünf lockere Abschnitte (Frühstück bis Abend); freie Abschnitte zeigen einen Vorschlag aus den Ideen.
 //  Karte: der Tag als Route, darunter die Stopps als wischbare Karten.
 import { esc, ICON, fmtLong, toast, openSheet, weekday, dayNum, monthName } from './ui.js';
-import { S, scoreOf, frame, trip, stopsOf, pool, defaultDay, heartsOf, commentsOf, place, mutate, SLOTS, SLOT_LABEL, slotOf, whenLabel, localPlace, steps } from './state.js';
+import { S, scoreOf, frame, trip, stopsOf, defaultDay, heartsOf, commentsOf, place, mutate, SLOTS, SLOT_LABEL, slotOf, whenLabel, localPlace, steps } from './state.js';
 import { api } from './api.js';
 import { dayChips, stopCard, sticker, avatars, empty, register, routeUrl, areaOf, photo, blurbHTML } from './components.js';
 import { thread, mountThread, openPlace, keepOpen } from './sheets.js';
 import { loadMapLib, baseMap, addPin, addRoute, addHome, hasCoords, declutter, hotspot, NEAR, showNet } from './map.js';
-import { filterButton, applyFilter } from './filter.js';
+import { filterButton, applyFilter, listBase } from './filter.js';
 import { tripRouter } from './transit/auto.js';
 import { londonWays } from './transit/tfl.js';
 import { walkWins } from './transit/router.js';
@@ -60,7 +60,7 @@ export function viewPlan() {
     ${head}
     <div id="map" role="application" aria-label="Karte des Tages"></div>
     <div class="carousel-wrap">
-      <div class="map-tools"><button class="map-net" type="button" data-map-net hidden>${TRAIN_IC}Bahnnetz</button>${filterButton('karte')}<button class="map-all" type="button" data-map-all hidden>Alle Orte</button></div>
+      <div class="map-tools"><button class="map-net" type="button" data-map-net hidden>${TRAIN_IC}Bahnnetz</button>${filterButton()}<button class="map-all" type="button" data-map-all hidden>Alle Orte</button></div>
       ${tools}
       <div class="carousel" data-carousel>
         ${stops.map(miniCard).join('')}
@@ -305,10 +305,12 @@ export async function mountPlan(root) {
   const all = stopsOf(d);
   const stops = all.filter(hasCoords);
   const markers = new Map();
-  // Ideen ohne Tag blass im Hintergrund, damit man sieht, was in der Nähe liegt
+  // Alle anderen Orte blass im Hintergrund, damit man sieht, was in der Nähe liegt
   // Lieblinge zuerst, die behalten bei Gedränge ihr Symbol
-  const sorted = pool().filter(hasCoords).sort((a, b) => scoreOf(b) - scoreOf(a));
-  let ideas = applyFilter(sorted);
+  // Orte, die schon an einem anderen Tag stehen, bleiben sichtbar und tragen einen Haken
+  const sorted = S.data.places.filter((p) => p.day !== d && hasCoords(p)).sort((a, b) => scoreOf(b) - scoreOf(a));
+  const matches = () => { const on = new Set(applyFilter(listBase())); return sorted.filter((p) => on.has(p)); };
+  let ideas = matches();
   const ideaPins = sorted.map((p) => ({ p, m: addPin(ml, map, p, '', { faint: true, onClick: () => openPlace(p.id) }) }));
   stops.forEach((p) => {
     const i = all.indexOf(p);
@@ -367,9 +369,9 @@ export async function mountPlan(root) {
 
   planUi.refilter = () => {
     if (!el.isConnected) return false;
-    ideas = applyFilter(sorted);
+    ideas = matches();
     markOut(); tidy();
-    root.querySelector('[data-act=openFilter]').outerHTML = filterButton('karte');
+    root.querySelector('[data-act=openFilter]').outerHTML = filterButton();
     // liegt kein Treffer im Bild, dorthin fahren
     if (ideas.length && !ideas.some(inView)) fit(ideas, { duration: 500 });
     showAll();

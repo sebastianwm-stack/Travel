@@ -99,6 +99,8 @@ svg { width: 20px; height: 20px; flex: none; }
 .card.booked .go { color: var(--lime); }
 .ok { position: absolute; right: 14px; top: -10px; background: var(--lime); color: var(--ink); font-weight: 800; font-size: 12px; padding: 5px 10px; border-radius: 10px; transform: rotate(5deg); }
 .daytag { font-weight: 750; font-size: 12px; color: var(--mute); background: var(--soft); border-radius: 8px; padding: 3px 7px; }
+.daytag.plan { display: inline-flex; align-items: center; gap: 4px; background: var(--ink); color: #fff; white-space: nowrap; }
+.daytag.plan svg { width: 12px; height: 12px; stroke-width: 3.5; }
 
 .ideas { display: grid; gap: 10px; }
 @media (min-width: 640px) { .ideas { grid-template-columns: 1fr 1fr; } }
@@ -384,6 +386,9 @@ details.edit .form { margin-top: 10px; }
 .pin.faint { z-index: 2; }
 .pin .dot { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--c); color: var(--t); border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
 .pin .dot svg { width: 16px; height: 16px; }
+.pin i.done { top: -5px; right: -5px; min-width: 16px; width: 16px; height: 16px; padding: 0; border-width: 1.5px; }
+.pin i.done svg { width: 9px; height: 9px; stroke-width: 4; }
+.pin.small i.done { display: none; }
 .pin.small { z-index: 1; }
 .pin.small .dot { width: 13px; height: 13px; }
 .pin.small .dot svg { display: none; }
