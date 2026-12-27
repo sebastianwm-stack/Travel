@@ -2,6 +2,7 @@
 import { esc, ICON, avatar, fmtChip, fmtShort, weekday, dayNum, monthName, ago, toast, openSheet, closeSheet } from './ui.js';
 import { S, trip, me, member, place, stopsOf, pool, phase, heartsOf, mutate, commentsOf, frame, matchPlaces, steps, myVote, standFor, scoreOf } from './state.js';
 import { wirHTML } from './vote.js';
+import { duelTeaser } from './duel.js';
 import { weatherInfo, weatherLine } from './weather.js';
 import { saveOffline, offlineInfo, offlineSupported } from './offline.js';
 import { hero, stopCard, ideaCard, sticker, avatars, empty, register, photo, resolveImages, actions } from './components.js';
@@ -58,7 +59,7 @@ export function viewToday() {
     body += storiesRow();
     body += weatherRow();
     if (n <= 10) body += offlineHint();
-    body += swipeTeaser();
+    body += swipeTeaser() + duelTeaser();
     body += favorites();
     body += newsBlock();
   }
@@ -410,6 +411,7 @@ window.addEventListener('rb:filter', () => { ui.limit = 40; if (!planUi.refilter
 register({
   story: (el) => openStory(el.dataset.day),
   showWir: () => { ui.ideasMode = 'wir'; if (location.hash === '#/ideen') window.dispatchEvent(new Event('rb:render')); else location.hash = '#/ideen'; },
+  showDuels: () => { actions.showWir(); requestAnimationFrame(() => document.querySelector('.grp')?.closest('.block').scrollIntoView({ behavior: 'smooth' })); },
   goSwipe: () => { ui.ideasMode = 'swipen'; location.hash = '#/ideen'; },
   ideasMode: (el) => { ui.ideasMode = el.dataset.m; window.dispatchEvent(new Event('rb:render')); },
   openFilter: () => openFilter(),

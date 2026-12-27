@@ -3,6 +3,7 @@ import { esc, ICON, toast, openSheet, closeSheet, fmtChip } from './ui.js';
 import { S, me, member, mustList, steps, mutate, votesOf, myVote, standFor, scoreOf, localVote, localPlace, place } from './state.js';
 import { register, photo, areaOf } from './components.js';
 import { VOTES, STAND, MUST_MAX } from './votes.js';
+import { groupsHTML } from './duel.js';
 
 const send = (id, vote) => mutate(`/places/${id}/vote`, { method: 'POST', body: { vote }, inOrder: true }, localVote(id, vote));
 
@@ -104,6 +105,7 @@ export function wirHTML(left, later) {
       <p class="must-n">${ICON.star}<span>${mustList().length} von ${MUST_MAX} Unbedingt vergeben</span></p>
       ${left || later ? '<button class="btn primary wide" data-act="ideasMode" data-m="swipen">Weiter abstimmen</button>' : ''}</div>
     ${sec('reden', 'Einer will unbedingt, einer nicht. Wie macht ihr es?')}
+    ${groupsHTML()}
     ${sec('ja', 'Wird beim Planen zuerst verteilt.')}
     ${sec('zeit', 'Füllt die Lücken im Plan.')}
     ${sec('getrennt', 'Jeder macht hier sein eigenes Ding.')}

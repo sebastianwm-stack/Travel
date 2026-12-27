@@ -707,3 +707,30 @@ img.ph { display: block; object-fit: cover; background: var(--soft); }
 .ok-line svg { width: 16px; height: 16px; vertical-align: -3px; color: #1E8A4C; }
 .offline-hint { display: grid; gap: 10px; }
 .offline-hint .trip-row { background: #DCE6FF; }
+
+/* Ähnliche Orte und Duell */
+.grp { background: var(--card); border: 1.5px solid var(--line); border-radius: var(--r); padding: 14px; display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); margin-top: 10px; }
+.grp-h { display: flex; align-items: center; gap: 8px; }
+.grp-h h3 { margin: 0; font-size: 18px; }
+.grp-ps { display: flex; gap: 8px; overflow-x: auto; margin: 0 -14px; padding: 0 14px; scrollbar-width: none; }
+.grp-ps button { flex: 0 0 104px; display: grid; gap: 6px; align-content: start; text-align: left; font-size: 13px; line-height: 1.25; }
+.grp-ps .phw { height: 74px; border-radius: 12px; overflow: hidden; }
+.grp-ps b { overflow-wrap: anywhere; }
+.grp-ps b svg { width: 14px; height: 14px; stroke-width: 3.5; vertical-align: -2px; margin-right: 3px; }
+.grp-ps .lost { opacity: .45; }
+.grp-f { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; justify-content: space-between; }
+.grp-f .seg { align-items: center; }
+.grp-f .seg span { font-size: 13px; font-weight: 650; color: var(--mute); padding: 0 4px 0 8px; }
+.grp-f .seg button { min-width: 38px; min-height: 38px; padding: 0 9px; }
+.duel { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 12px 0; }
+.duel-c { display: grid; gap: 6px; align-content: start; text-align: left; background: var(--card); border: 2px solid var(--line); border-radius: var(--r); padding: 10px; }
+.duel-c:active { transform: scale(0.97); border-color: var(--ink); }
+.duel-c .phw { height: 130px; border-radius: 12px; overflow: hidden; }
+.duel-c b { font-size: 17px; line-height: 1.2; overflow-wrap: anywhere; }
+.duel-c small { color: var(--mute); font-size: 12.5px; }
+.duel-c > span:last-child { font-size: 13.5px; line-height: 1.4; }
+.duel-bar { height: 6px; border-radius: 3px; background: var(--soft); overflow: hidden; margin-bottom: 10px; }
+.duel-bar i { display: block; height: 100%; background: var(--lime); }
+.duel-end ol { margin: 8px 0 14px; padding-left: 22px; display: grid; gap: 4px; }
+.grp-f > .btn { flex: 1 1 130px; }
+.duel-end ~ .btn { margin-top: 10px; }

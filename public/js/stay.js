@@ -1,6 +1,7 @@
 // Wie lange bleibt man an einem Ort, und welche Abschnitte des Tages sind damit weg?
 // Eine Studiotour weit draußen ist ein halber Tag, kein Stopp zwischen zwei Cafés. Läuft im Browser und im Worker.
 import { SLOTS, SLOT_HOURS, toH } from './frame.js';
+import { GROUPS, groupOf } from './groups.js';
 
 const rad = (d) => (d * Math.PI) / 180;
 export function km(a, b) {
@@ -54,8 +55,8 @@ const KINDS = {
   aussicht: /aussicht|rundumblick|blick (über|auf)|rooftop|skyline|viewpoint|360/i,
   pizza: /pizza/i, burger: /burger|smash/i, bagel: /bagel/i, fisch: /fish (and|&) chips/i, buns: /\bbao\b|\bbuns?\b|dim sum/i, steak: /steak/i, ramen: /ramen|udon/i,
 };
-export const KIND = Object.keys(KINDS);
-export const kindsOf = (p) => { const t = `${p.title} ${p.blurb || ''}`; return KIND.filter((k) => KINDS[k].test(t)); };
+export const KIND = [...new Set([...Object.keys(KINDS), ...Object.keys(GROUPS)])];
+export const kindsOf = (p) => { const t = `${p.title} ${p.blurb || ''}`, g = groupOf(p); return KIND.filter((k) => k === g || KINDS[k]?.test(t)); };
 
 // Orte ein paar Schritte neben den Stopps eines Tages, die auch auf eurer Liste stehen. Jeder nur einmal, beim nächsten Stopp.
 // worth(p): wie gern ihr hinwollt, 0 oder weniger heißt nicht zeigen

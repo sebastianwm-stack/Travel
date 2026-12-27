@@ -1061,3 +1061,69 @@ test('Neu ordnen: Gebuchtes und Uhrzeiten bleiben, der Rest darf umziehen; zurü
   await call('/api/plan/apply', { moves: [{ id: a.id, day: null }, { id: b.id, day: null }] }, token);
   assert.deepEqual((await now()).map((p) => [p.id, p.day]).sort(), [[a.id, null], [b.id, TRIP5[1]]].sort(), 'Gebuchtes lässt sich so nicht entfernen');
 });
+
+test('Ähnliche Orte: Einteilung nach Name und Kurzinfo', async () => {
+  const { groupOf } = await import('../public/js/groups.js');
+  const of = (title, cat, blurb = '') => groupOf({ title, cat, blurb });
+  const want = [
+    ['Slice Haus', 'Café', 'Große Pizzastücke mit luftigem Teig', 'pizza'], ['Beigel Bake', 'Essen', '', 'bagel'], ['Chips & Co', 'Essen', 'Knusprige Fish and Chips', 'fisch'],
+    ['Stoffladen fish and chips', 'Shopping', '', null], ['Dachgarten', 'Natur', 'Kostenloser Rooftop-Garten', 'aussicht'], ['Stadtpark', 'Natur', 'Ruhiger Park mit See', 'parks'],
+    ['Turmblick', 'Essen', 'Restaurant mit weiter Aussicht', null], ['Kunsthalle', 'Kultur', 'Moderne Kunst, oben Aussicht', 'museum'], ['Nonna am Fisch Market', 'Essen', 'Frische Pasta', 'italien'],
+    ['Hafen Market', 'Essen', 'Riesige Auswahl', 'markte'], ['Bánh Mì Ecke', 'Essen', '', 'vietnam'], ['Döner Eck', 'Essen', '', 'nahost'], ['Starbucks Nord', 'Café', 'Kaffee', 'ketten'], ['Jackenladen', 'Shopping', 'Gute Jacken', null], ['Rolle', 'Café', 'Üppige Zimtschnecken und Matcha', 'schnecken'],
+  ];
+  for (const [t, c, b, g] of want) assert.equal(of(t, c, b), g, t);
+});
+
+test('Duell: wenige Fragen, richtige Reihenfolge, entschieden erst wenn alle dran waren', async () => {
+  const { duelOf, groupsFor } = await import('../public/js/groups.js');
+  const order = ['c', 'a', 'e', 'b', 'd'], d = duelOf([], ['a', 'b', 'c', 'd', 'e']);
+  let n = 0; const guess = d.left();
+  for (let p; (p = d.pair()); n++) d.pick(order.indexOf(p[0]) < order.indexOf(p[1]) ? p[0] : p[1]);
+  assert.deepEqual(d.result(), order); assert.ok(n <= guess && n <= 8 && d.left() === 0);
+  const more = duelOf(['x', 'y'], ['z']); let m = 0; while (more.pair()) { more.pick('z'); m++; }
+  assert.deepEqual(more.result(), ['z', 'x', 'y']); assert.ok(m <= 2);
+
+  const P = ['a', 'b', 'c'].map((id) => ({ id, title: `Pizza ${id}`, cat: 'Essen' })), of = (duels, limits) => groupsFor(P, { duels, limits, members: ['s', 'm'] })[0];
+  assert.deepEqual([of([]).open, of([]).decided, of([]).drop], [['s', 'm'], false, []]);
+  assert.deepEqual(of([['pizza', 's', ['b', 'a', 'c']]]).open, ['m']);
+  const g = of([['pizza', 's', ['b', 'a', 'c']], ['pizza', 'm', ['a', 'b', 'c']], ['pizza', 'fremd', ['c', 'b', 'a']]]);
+  assert.deepEqual([g.decided, g.tie, g.keep.map((p) => p.id), g.drop.map((p) => p.id)], [true, true, ['a'], ['b', 'c']]);
+  assert.equal(of([], { pizza: 3 }).needed, false);
+});
+
+test('Vorplanen: Grenze je Gruppe, "Machen wir" bleibt, Läden nebeneinander gehören zusammen', async () => {
+  const { draftPlan } = await import('../public/js/planner.js');
+  const P = (id, title, cat, hearts, i, x = {}) => ({ id, title, cat, hearts, lat: 51.51 + (i % 4) * 0.004, lng: -0.13 + (i % 3) * 0.005, ...x });
+  const pizza = [0, 1, 2, 3, 4].map((i) => P(`p${i}`, `Pizza ${i}`, 'Essen', 2, i)), rest = [0, 1, 2].map((i) => P(`s${i}`, `Platz ${i}`, 'Sehen', 2, i));
+  const run = (places, limits) => { const d = draftPlan(places, TRIP5, { start: TRIP5[0], end: TRIP5[4], home: HOTEL, limits }); return Object.values(d).flatMap((x) => Object.values(x)); };
+  const n = (l) => l.filter((e) => e.pick.startsWith('p')).length;
+  assert.ok(n(run([...pizza, ...rest], null)) > 1);
+  assert.equal(n(run([...pizza, ...rest], { pizza: 1 })), 1);
+  assert.equal(n(run([...pizza, ...rest], { pizza: 2 })), 2);
+  assert.equal(n(run([...pizza.map((p, i) => (i < 2 ? { ...p, hearts: 5 } : p)), ...rest], { pizza: 1 })), 2, 'zwei Mal "Machen wir" bleibt');
+  assert.deepEqual(run([...pizza.map((p, i) => ({ ...p, hearts: 5, out: i !== 3 })), ...rest], { pizza: 1 }).map((e) => e.pick).filter((x) => x[0] === 'p'), ['p3'], 'im Duell ausgeschieden');
+  assert.equal(n(run([{ ...pizza[0], day: TRIP5[1], slot: 'mittag' }, ...pizza.slice(1), ...rest], { pizza: 1 })), 0, 'schon eine im Plan');
+
+  const shop = (id, hearts, lng, x) => ({ id, title: `Laden ${id}`, cat: 'Shopping', hearts, lat: 51.513, lng, ...x });
+  const l = run([shop('l1', 5, -0.14), shop('l2', 5, -0.141), shop('l3', 2, -0.142), shop('l4', 2, -0.2), ...rest], {});
+  const e = l.find((x) => x.pick === 'l1' || x.pick === 'l2');
+  assert.deepEqual([e.pick, ...e.mit].sort(), ['l1', 'l2', 'l3']);
+  assert.equal(l.find((x) => x.pick === 'l4')?.mit, undefined);
+});
+
+test('Duelle und Grenzen speichern: jeder seine eigene Reihenfolge, Assistenten nicht', async () => {
+  const env = { DB: memoryD1(), FILES: new Map() };
+  const call = async (path, method, body, token) => { const r = await worker.fetch(new Request(`http://x${path}`, { method, headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined }), env); return { status: r.status, ...(await r.json()) }; };
+  const { links: [{ token: A }, { token: B }] } = await call('/api/setup', 'POST', { trip: { name: 'T', dest: '', start: TRIP5[0], end: TRIP5[4] }, members: [{ key: 'A', name: 'Ada', role: 'admin' }, { key: 'B', name: 'Bo', role: 'member' }], places: [] });
+  assert.equal((await call('/api/duels/pizza', 'PUT', { ranks: ['a1', 'b2'] }, A)).status, 200);
+  assert.equal((await call('/api/duels/pizza', 'PUT', { ranks: ['b2', 'a1'] }, A)).status, 200);
+  assert.equal((await call('/api/duels/pizza', 'PUT', { ranks: ['a1', 'b2'] }, B)).status, 200);
+  assert.equal((await call('/api/limits/aussicht', 'PUT', { n: 3 }, B)).status, 200);
+  assert.equal((await call('/api/limits/pizza', 'PUT', { n: 99 }, A)).status, 200);
+  const t = await call('/api/trip', 'GET', null, B), a = t.members.find((m) => m.name === 'Ada').id;
+  assert.deepEqual(t.trip.limits, { aussicht: 3, pizza: 99 });
+  assert.equal(t.duels.length, 2);
+  assert.deepEqual(t.duels.find((d) => d[1] === a), ['pizza', a, ['b2', 'a1']]);
+  for (const [p, b] of [['duels/nix', { ranks: ['a'] }], ['duels/constructor', { ranks: ['a'] }], ['duels/pizza', { ranks: [] }], ['duels/pizza', { ranks: ['<b>'] }], ['limits/pizza', { n: 7 }]]) assert.ok((await call(`/api/${p}`, 'PUT', b, A)).status >= 400, p);
+  assert.equal((await call('/api/duels/pizza', 'PUT', { ranks: ['a1'] })).status, 401);
+});

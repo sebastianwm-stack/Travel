@@ -15,6 +15,7 @@ import { locatePlaces, needsLocate, regionOut, searchExact } from './geo.js';
 import { ask, askStream } from './ai.js';
 import { norm } from '../public/js/geo.js';
 import { MUST_MAX, LATER, weightOf } from '../public/js/votes.js';
+import { GROUPS, ANY } from '../public/js/groups.js';
 import { briefingFor } from './briefing.js';
 import { validEndpoint, pushReady, pushToTrip, sendPushVerbose } from './push.js';
 
@@ -32,7 +33,7 @@ export const viaMcp = new WeakSet();
 const newMcpToken = () => `mcp_${newToken()}`;
 
 // Person und Reise mit einer einzigen Abfrage (jede Datenbank-Runde kostet Zeit)
-const TRIP_COLS = ['id', 'name', 'dest', 'theme', 'start', 'end', 'tz', 'home_tz', 'maps_url', 'maps_synced_at', 'briefing_hour', 'last_briefing', 'created_at', 'hotel', 'gkey', 'region', 'voting'];
+const TRIP_COLS = ['id', 'name', 'dest', 'theme', 'start', 'end', 'tz', 'home_tz', 'maps_url', 'maps_synced_at', 'briefing_hour', 'last_briefing', 'created_at', 'hotel', 'gkey', 'region', 'voting', 'limits'];
 const TRIP_JSON = `json_object(${TRIP_COLS.map((c) => `'${c}', t."${c}"`).join(', ')})`;
 async function auth(request, env, ctx) {
   const h = request.headers.get('authorization') || '';
@@ -63,15 +64,16 @@ async function loadState(env, trip) {
     q('SELECT * FROM files WHERE trip_id = ?'),
     q('SELECT n.* FROM nopes n JOIN places p ON p.id = n.place_id WHERE p.trip_id = ?'),
     q('SELECT l.* FROM laters l JOIN places p ON p.id = l.place_id WHERE p.trip_id = ? ORDER BY l.at'),
+    q('SELECT * FROM duels WHERE trip_id = ?'),
   ]);
-  const [members, places, hearts, comments, items, files, nopes, laters] = res.map((r) => r.results || []);
+  const [members, places, hearts, comments, items, files, nopes, laters, duels] = res.map((r) => r.results || []);
   const helpers = new Set(members.filter((m) => m.role === 'assistant').map((m) => m.id));
-  return { members: members.filter((m) => !helpers.has(m.id)), assistants: members.filter((m) => helpers.has(m.id)), places, hearts: hearts.filter((h) => !helpers.has(h.member_id)), nopes: nopes.filter((h) => !helpers.has(h.member_id)), laters, comments, items, files };
+  return { members: members.filter((m) => !helpers.has(m.id)), assistants: members.filter((m) => helpers.has(m.id)), places, hearts: hearts.filter((h) => !helpers.has(h.member_id)), nopes: nopes.filter((h) => !helpers.has(h.member_id)), laters, duels, comments, items, files };
 }
 
 function tripOut(trip) {
   const { id, name, dest, theme, start, end, tz, home_tz, maps_url, maps_synced_at, briefing_hour } = trip;
-  return { id, name, dest, theme, start, end, tz, homeTz: home_tz, mapsUrl: maps_url, mapsSyncedAt: maps_synced_at, briefingHour: briefing_hour, voting: trip.voting === 'stufen' ? 'stufen' : 'herz', days: daysOf(trip), hotel: safeJSON(trip.hotel || 'null', null), region: regionOut(trip), google: Boolean(trip.gkey || trip.genv) };
+  return { id, name, dest, theme, start, end, tz, homeTz: home_tz, mapsUrl: maps_url, mapsSyncedAt: maps_synced_at, briefingHour: briefing_hour, voting: trip.voting === 'stufen' ? 'stufen' : 'herz', days: daysOf(trip), hotel: safeJSON(trip.hotel || 'null', null), limits: safeJSON(trip.limits || '{}', {}), region: regionOut(trip), google: Boolean(trip.gkey || trip.genv) };
 }
 
 // google: ohne Schlüssel gehen keine Google-Daten an die App (Fotos laden dann nicht, Öffnungszeiten veralten).
@@ -284,6 +286,7 @@ export async function handleApi(request, env, url, ctx) {
       hearts: s.hearts.map((h) => [h.place_id, h.member_id, h.level]),
       nopes: s.nopes.map((h) => [h.place_id, h.member_id]),
       laters: s.laters.filter((h) => h.member_id === me.id).map((h) => h.place_id), // geht nur einen selbst etwas an
+      duels: s.duels.map((x) => [x.kind, x.member_id, safeJSON(x.ranks, [])]),
       comments: s.comments.map((c) => ({ id: c.id, target: c.target, by: c.member_id, body: c.body, file: c.file_id, at: c.created_at, ai: s.assistants.find((a) => a.id === c.member_id)?.name })),
       items: s.items.map(itemOut),
       files: Object.fromEntries(s.files.map((f) => [f.id, { name: f.name, type: f.type, size: f.size, by: f.member_id }])),
@@ -317,6 +320,22 @@ export async function handleApi(request, env, url, ctx) {
     if ('hotel' in b) f.hotel = b.hotel && num(b.hotel.lat) !== null && num(b.hotel.lng) !== null ? JSON.stringify({ name: str(b.hotel.name, 120) || 'Unterkunft', lat: num(b.hotel.lat), lng: num(b.hotel.lng) }) : null;
     const keys = Object.keys(f);
     if (keys.length) await env.DB.prepare(`UPDATE trips SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).bind(...keys.map((k) => f[k]), trip.id).run();
+    return json({ ok: true });
+  }
+
+  // --- Ähnliche Orte: eigene Reihenfolge aus dem Duell, gemeinsame Grenze je Gruppe ---
+  if ((m = path.match(/^\/(duels|limits)\/([a-z]+)$/)) && method === 'PUT') {
+    if (me.role === 'assistant') return fail(403, 'Abstimmen können nur Mitreisende.');
+    const [, what, kind] = m, b = await body(request);
+    if (!Object.hasOwn(GROUPS, kind)) return fail(404, 'Diese Gruppe gibt es nicht.');
+    if (what === 'limits') {
+      if (![1, 2, 3, ANY].includes(b.n)) return fail(400, 'Diese Grenze gibt es nicht.');
+      await env.DB.prepare("UPDATE trips SET limits = json_set(coalesce(limits, '{}'), ?, ?) WHERE id = ?").bind(`$.${kind}`, b.n, trip.id).run();
+      return json({ ok: true });
+    }
+    const ranks = Array.isArray(b.ranks) ? [...new Set(b.ranks)] : [];
+    if (!ranks.length || ranks.length > 20 || !ranks.every((x) => /^[a-z0-9]{1,40}$/.test(x))) return fail(400, 'Diese Reihenfolge geht nicht.');
+    await env.DB.prepare('INSERT INTO duels (trip_id, kind, member_id, ranks, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (trip_id, kind, member_id) DO UPDATE SET ranks = excluded.ranks, at = excluded.at').bind(trip.id, kind, me.id, JSON.stringify(ranks), now).run();
     return json({ ok: true });
   }
 

@@ -91,7 +91,7 @@ function daySlotsOf(d) {
 }
 const HOME_IC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"><path d="M4 11 12 4l8 7v9h-5v-6H9v6H4z"/></svg>';
 const dur = (min) => (min < 60 ? `${min} Min.` : `${Math.floor(min / 60)} Std.${min % 60 ? ` ${min % 60} Min.` : ''}`);
-const stampOf = () => S.data.places.map((p) => `${p.id}${p.day || ''}${p.slot || ''}${p.time || ''}${p.note || ''}${p.blurb || ''}`).join() + JSON.stringify([S.data.hearts, S.data.nopes, S.data.places.map((p) => p.decision)]) + JSON.stringify(trip().hotel) + JSON.stringify(S.data.items.map((i) => i.data)) + Boolean(router.r);
+const stampOf = () => S.data.places.map((p) => `${p.id}${p.day || ''}${p.slot || ''}${p.time || ''}${p.note || ''}${p.blurb || ''}`).join() + JSON.stringify([S.data.duels, trip().limits, S.data.hearts, S.data.nopes, S.data.places.map((p) => p.decision)]) + JSON.stringify(trip().hotel) + JSON.stringify(S.data.items.map((i) => i.data)) + Boolean(router.r);
 
 export const draftFor = (opt) => draft(Promise.race([ensureRouter(), new Promise((ok) => setTimeout(ok, 3000, null))]), opt); // ein neues Netz aus OSM kann dauern
 function ensureDraft() {
@@ -114,13 +114,14 @@ function suggestionFor(d, slot) {
   if (!e) return null;
   const list = [e.pick, ...e.alts].map(place).filter((p) => p && !p.day);
   if (!list.length) return null;
-  return { p: list[(planUi.alt[key] || 0) % list.length], n: list.length };
+  const p = list[(planUi.alt[key] || 0) % list.length];
+  return { p, n: list.length, mit: p.id === e.pick ? (e.mit || []).map(place).filter((x) => x && !x.day) : [] };
 }
 
 // ---------- Gleich nebenan ----------
 // Was auch auf eurer Liste steht und nur ein paar Schritte neben einem Stopp des Tages liegt
 function nextDoors(d, stops) {
-  const inDraft = new Set(Object.values(planUi.draft || {}).flatMap((x) => Object.values(x).map((e) => e.pick)));
+  const inDraft = new Set(Object.values(planUi.draft || {}).flatMap((x) => Object.values(x).flatMap((e) => [e.pick, ...(e.mit || [])])));
   const from = steps() ? 2 : 1;
   const ideas = S.data.places.filter((p) => !p.day && !inDraft.has(p.id) && !isStay(p));
   const found = nextDoor(stops, ideas, (p) => (scoreOf(p) >= from ? scoreOf(p) : 0));
@@ -257,7 +258,7 @@ function ablauf(d) {
         body = step(sg.p, true, slot) + `<div class="sugcard">
           <div class="sc-ph" data-act="openPlace" data-id="${sg.p.id}">${photo(sg.p)}</div>
           <div class="sc-main"><small>Vorschlag${tag}</small><b data-act="openPlace" data-id="${sg.p.id}">${esc(sg.p.title)}</b>
-            <span class="ar">${esc([areaOf(sg.p), hs.length ? `${hs.map((m) => m.name).join(', ')} ${hs.length === 1 ? 'will' : 'wollen'} hin` : ''].filter(Boolean).join(' · '))}</span>${why ? `<span class="sc-why">${esc(why)}</span>` : ''}
+            <span class="ar">${esc([areaOf(sg.p), hs.length ? `${hs.map((m) => m.name).join(', ')} ${hs.length === 1 ? 'will' : 'wollen'} hin` : ''].filter(Boolean).join(' · '))}</span>${why ? `<span class="sc-why">${esc(why)}</span>` : ''}${sg.mit.length ? `<span class="sc-why">Dazu gleich nebenan: ${esc(sg.mit.map((x) => x.title).join(', '))}</span>` : ''}
             <div class="sc-btns"><button class="btn sm primary" data-act="sugTake" data-day="${d}" data-slot="${slot}" data-id="${sg.p.id}">${ICON.check}Passt</button>
               ${sg.n > 1 ? `<button class="btn sm" data-act="sugNext" data-day="${d}" data-slot="${slot}">${ICON.refresh}Andere</button>` : ''}
               <button class="icon" data-act="sugSkip" data-day="${d}" data-slot="${slot}" aria-label="Frei lassen">${ICON.close}</button></div></div>
@@ -421,17 +422,18 @@ window.addEventListener('rb:goto-day', (e) => { planUi.day = e.detail; window.di
 
 register({
   sugTake: async (el) => {
-    const mv = { id: el.dataset.id, day: el.dataset.day, slot: el.dataset.slot };
-    mutate('/plan/apply', { method: 'POST', body: { moves: [mv] } }, localPlace(mv.id, { day: mv.day, slot: mv.slot, time: '' })).catch((e) => toast(e.message));
+    const { id, day, slot } = el.dataset, sg = suggestionFor(day, slot), now = Date.now();
+    const moves = [id, ...(sg?.p.id === id ? sg.mit.map((x) => x.id) : [])].map((x, i) => ({ id: x, day, slot, ord: now + i }));
+    mutate('/plan/apply', { method: 'POST', body: { moves } }, (d) => moves.forEach((m) => localPlace(m.id, { day, slot, time: '', ord: m.ord })(d))).catch((e) => toast(e.message));
   },
   sugNext: (el) => { const k = `${el.dataset.day}:${el.dataset.slot}`; planUi.alt[k] = (planUi.alt[k] || 0) + 1; window.dispatchEvent(new Event('rb:render')); },
   sugSkip: (el) => { planUi.skip.add(`${el.dataset.day}:${el.dataset.slot}`); window.dispatchEvent(new Event('rb:render')); },
   sugTakeAll: async (el) => {
     const d = el.dataset.day;
     const moves = daySlotsOf(d).map((slot) => ({ slot, sg: suggestionFor(d, slot) })).filter((x) => x.sg && !stopsOf(d).some((p) => slotOf(p) === x.slot))
-      .map((x) => ({ id: x.sg.p.id, day: d, slot: x.slot }));
+      .flatMap((x) => [x.sg.p, ...x.sg.mit].map((p) => ({ id: p.id, day: d, slot: x.slot }))).map((x, i) => ({ ...x, ord: Date.now() + i }));
     if (!moves.length) return;
-    mutate('/plan/apply', { method: 'POST', body: { moves } }, (data) => moves.forEach((m) => localPlace(m.id, { day: m.day, slot: m.slot, time: '' })(data))).catch((e) => toast(e.message));
+    mutate('/plan/apply', { method: 'POST', body: { moves } }, (data) => moves.forEach((m) => localPlace(m.id, { day: m.day, slot: m.slot, time: '', ord: m.ord })(data))).catch((e) => toast(e.message));
     toast(`${moves.length} Orte für ${weekday(d)} eingeplant`);
   },
   planUndo: async () => {

@@ -151,4 +151,6 @@ export const MIGRATIONS = [
   ['CREATE TABLE IF NOT EXISTS nets (trip_id TEXT PRIMARY KEY REFERENCES trips(id) ON DELETE CASCADE, net TEXT NOT NULL, at INTEGER NOT NULL)'],
   // 13: Orte, die Google kennt, denen aber die Lage fehlt, noch einmal abgleichen (server/google.js übernimmt sie jetzt)
   ['UPDATE places SET gtried = 0 WHERE lat IS NULL AND gplace IS NOT NULL AND deleted = 0'],
+  // 14: ähnliche Orte (public/js/groups.js): Reihenfolge je Mitglied aus dem Duell und Grenze je Gruppe, JSON { pizza: 1 }
+  ['CREATE TABLE IF NOT EXISTS duels (trip_id TEXT NOT NULL REFERENCES trips(id) ON DELETE CASCADE, kind TEXT NOT NULL, member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE, ranks TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (trip_id, kind, member_id))', 'ALTER TABLE trips ADD COLUMN limits TEXT'],
 ];

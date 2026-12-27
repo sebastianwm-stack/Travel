@@ -4,6 +4,7 @@ import { todayIn, daysBetween } from './ui.js';
 import { frameOf } from './frame.js';
 import { norm } from './geo.js';
 import { standOf, weightOf, LATER } from './votes.js';
+import { groupsFor } from './groups.js';
 
 export const S = {
   data: null,        // Antwort von /api/trip
@@ -139,6 +140,13 @@ export const myVote = (placeId) => votesOf(placeId).get(S.data.me.id) || 0;
 export const mustList = () => S.data.places.filter((p) => myVote(p.id) === 2);
 const ids = () => S.data.members.map((m) => m.id);
 export const standFor = (p) => standOf(votesOf(p.id), ids(), p.decision);
+// Ähnliche Orte, die alle wollen (groups.js). Nur mit den drei Stufen, dort lässt sich die Grenze auch einstellen.
+export const groupsNow = () => {
+  if (!steps()) return [];
+  const w = (p) => weightOf(votesOf(p.id), ids(), p.decision), all = S.data.places.filter((p) => ['ja', 'zeit'].includes(standFor(p)));
+  all.sort((a, b) => w(b) - w(a) || (b.g?.rating || 0) - (a.g?.rating || 0) || a.title.localeCompare(b.title, 'de'));
+  return groupsFor(all, { limits: trip().limits, duels: S.data.duels, members: ids() });
+};
 export const scoreOf = (p) => (steps() ? (myVote(p.id) ? weightOf(votesOf(p.id), ids(), p.decision) ?? -1 : 0) : heartsOf(p.id).length);
 
 export function heartsOf(placeId) {

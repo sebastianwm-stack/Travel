@@ -1,8 +1,9 @@
 // Bottom-Sheets: Ort im Detail, neue Idee, Reisebegleiter, Tagesvorschlag, Einladungslink.
 import { esc, linkify, ICON, avatar, openSheet, closeSheet, toast, fmtChip, fmtShort, ago } from './ui.js';
 import { api, fileUrl } from './api.js';
-import { S, mutate, place, heartsOf, iHeart, commentsOf, member, me, trip, refresh, SLOTS, SLOT_LABEL, slotOf, localPlace, localHeart, matchPlaces, steps, myVote, isLater, standFor, phase } from './state.js';
+import { S, mutate, place, heartsOf, iHeart, commentsOf, member, me, trip, refresh, SLOTS, SLOT_LABEL, slotOf, localPlace, localHeart, matchPlaces, steps, myVote, isLater, standFor, phase, groupsNow } from './state.js';
 import { planUi, draftFor } from './plan.js';
+import { openDuels } from './duel.js';
 import { parseVote, LATER } from './votes.js';
 import { reasonFor } from './timing.js';
 import { castVote, standBox, standTag } from './vote.js';
@@ -382,12 +383,13 @@ export async function openSuggest(mode) {
     draft = await load(kind);
     if (!mode && !count(draft) && old.length) { kind = 'neu'; draft = await load(kind); } // keine Lücke mehr da
   } catch (e) { toast(e.message); return; }
-  const rows = Object.entries(draft).flatMap(([d, slots]) => SLOTS.filter((s) => slots[s]).map((slot) => ({ d, slot, leg: slots[slot].leg, covers: slots[slot].covers || [], p: place(slots[slot].pick) }))).filter((x) => x.p);
+  const rows = Object.entries(draft).flatMap(([d, slots]) => SLOTS.filter((s) => slots[s]).map((slot) => ({ d, slot, leg: slots[slot].leg, covers: slots[slot].covers || [], p: place(slots[slot].pick), mit: (slots[slot].mit || []).map(place).filter(Boolean) }))).filter((x) => x.p);
   if (!rows.length) { toast('Alle Abschnitte sind schon belegt, oder es gibt keine passenden Ideen mehr.'); return; }
-  const fresh = kind === 'neu', placed = new Set(rows.map((r) => r.p.id));
+  const fresh = kind === 'neu', placed = new Set(rows.flatMap((r) => [r.p, ...r.mit].map((p) => p.id)));
+  const lost = new Set(groupsNow().flatMap((g) => g.drop.map((p) => p.id))); // im Duell ausgeschieden
   const stays = fresh ? S.data.places.filter((p) => p.day && !movable(p)) : [];
   // "Machen wir", das trotzdem nicht untergekommen ist: sagen statt still weglassen
-  const left = steps() ? S.data.places.filter((p) => (!p.day || (fresh && movable(p))) && !placed.has(p.id) && myVote(p.id) && standFor(p) === 'ja') : [];
+  const left = steps() ? S.data.places.filter((p) => (!p.day || (fresh && movable(p))) && !placed.has(p.id) && !lost.has(p.id) && myVote(p.id) && standFor(p) === 'ja') : [];
   const out = fresh ? old.filter((p) => !placed.has(p.id) && !left.includes(p)) : [];
   const names = (list) => list.map((p) => esc(p.title)).join(', ');
   const small = (r) => [
@@ -395,6 +397,7 @@ export async function openSuggest(mode) {
     r.covers.length ? `dauert bis in den ${SLOT_LABEL[r.covers.at(-1)]}` : '',
     fresh && r.p.day && (r.p.day !== r.d || slotOf(r.p) !== r.slot) ? `bisher ${fmtShort(r.p.day)}${slotOf(r.p) ? `, ${SLOT_LABEL[slotOf(r.p)]}` : ''}` : '',
     fresh && !r.p.day ? 'neu dabei' : '',
+    r.mit.length ? `dazu gleich nebenan: ${r.mit.map((p) => p.title).join(', ')}` : '',
   ].filter(Boolean).join(' · ');
   const line = (r) => { const why = reasonFor(r.p, r.d, r.slot), s = small(r); return `<span class="time">${SLOT_LABEL[r.slot]}</span><b>${esc(r.p.title)}${standTag(r.p)}${s ? `<small>${esc(s)}</small>` : ''}${why ? `<small>${esc(why)}</small>` : ''}</b>${sticker(r.p.cat, 'sm')}`; };
   const byDay = {};
@@ -404,7 +407,7 @@ export async function openSuggest(mode) {
   const sheet = openSheet(`
     <div class="sh-head"><h2>${ICON.spark} Reise vorplanen</h2><button class="icon" data-close aria-label="Schließen">${ICON.close}</button></div>
     ${old.length ? `<div class="seg wide" role="group" aria-label="Was soll geplant werden?"><button class="${fresh ? '' : 'on'}" data-mode="luecken">Lücken füllen</button><button class="${fresh ? 'on' : ''}" data-mode="neu">Alles neu ordnen</button></div>` : ''}
-    <p class="hint">${fresh ? 'Die ganze Reise neu sortiert' : 'Für jeden freien Abschnitt ein Vorschlag'}: erst Halbtagesausflüge, dann was ihr ${steps() ? 'beide wollt' : 'am liebsten wollt'}, dann was auf dem Weg liegt. Öffnungszeiten, Wochentage und die Tipps in Notiz und Kurzinfo zählen mit.${fresh ? ' Gebuchtes und alles mit Uhrzeit bleibt, wo es ist.' : ' Was ihr nicht wollt, abwählen.'}</p>
+    <p class="hint">${fresh ? 'Die ganze Reise neu sortiert' : 'Für jeden freien Abschnitt ein Vorschlag'}: erst Halbtagesausflüge, dann was ihr ${steps() ? 'beide wollt' : 'am liebsten wollt'}, dann was auf dem Weg liegt. Öffnungszeiten, Wochentage und die Tipps in Notiz und Kurzinfo zählen mit.${openDuels().length ? ' Von Pizza und Ähnlichem kommt höchstens einer in den Plan, unter Ideen, Wir wählt ihr im Duell welcher.' : ''}${fresh ? ' Gebuchtes und alles mit Uhrzeit bleibt, wo es ist.' : ' Was ihr nicht wollt, abwählen.'}</p>
     ${left.length ? `<p class="hint warn">Kein passender Platz für: ${names(left)}.</p>` : ''}
     ${Object.keys(byDay).sort().map((d) => `<div class="sug-day"><h4>${fmtShort(d)}</h4>
       ${byDay[d].sort((a, b) => order(a) - order(b)).map((r) => (r.fixed
@@ -417,8 +420,8 @@ export async function openSuggest(mode) {
   sheet.querySelector('[data-apply]').addEventListener('click', async (e) => {
     e.currentTarget.disabled = true;
     const moves = fresh
-      ? [...rows.map((r, i) => ({ id: r.p.id, day: r.d, slot: r.slot, ord: i + 1 })), ...old.filter((p) => !placed.has(p.id)).map((p) => ({ id: p.id, day: null }))]
-      : [...sheet.querySelectorAll('input[data-id]:checked')].map((c) => ({ id: c.dataset.id, day: c.dataset.day, slot: c.dataset.slot }));
+      ? [...rows.flatMap((r) => [r.p, ...r.mit].map((p) => ({ id: p.id, day: r.d, slot: r.slot }))).map((m, i) => ({ ...m, ord: i + 1 })), ...old.filter((p) => !placed.has(p.id)).map((p) => ({ id: p.id, day: null }))]
+      : [...sheet.querySelectorAll('input[data-id]:checked')].flatMap((c) => [c.dataset.id, ...(rows.find((r) => r.p.id === c.dataset.id)?.mit || []).map((p) => p.id)].map((id) => ({ id, day: c.dataset.day, slot: c.dataset.slot }))).map((m, i) => ({ ...m, ord: Date.now() + i }));
     const before = moves.map((m) => { const p = place(m.id); return p.day ? { id: p.id, day: p.day, slot: p.slot, time: p.time || '', ord: p.ord } : { id: p.id, day: null }; });
     try {
       const r = await mutate('/plan/apply', { method: 'POST', body: { moves } });
