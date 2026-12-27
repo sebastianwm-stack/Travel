@@ -718,6 +718,7 @@ img.ph { display: block; object-fit: cover; background: var(--soft); }
 .grp-ps b { overflow-wrap: anywhere; }
 .grp-ps b svg { width: 14px; height: 14px; stroke-width: 3.5; vertical-align: -2px; margin-right: 3px; }
 .grp-ps .lost { opacity: .45; }
+.grp-w .link { text-align: left; }
 .grp-f { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; justify-content: space-between; }
 .grp-f .seg { align-items: center; }
 .grp-f .seg span { font-size: 13px; font-weight: 650; color: var(--mute); padding: 0 4px 0 8px; }

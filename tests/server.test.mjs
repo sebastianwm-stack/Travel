@@ -1145,3 +1145,26 @@ test('Google: findet Lokale trotz Adresse in der Suche und Stadt im Namen, aber 
   const F = { title: 'Zuckel London', area: 'Soho', cat: 'Café', lat: null, lng: null };
   assert.equal(await run(F, [g('nagel', 'Zuckel Nails', 51.51, -0.13, 'beauty_salon'), g('keks', 'Zuckel Cookies', 51.51, -0.13, 'bakery')], []), 'keks'); assert.equal(asked.length, 1);
 });
+
+test('Neuer Ort: Googles Art hilft beim Einteilen, offene Stimmen stehen an der Gruppe, Kurzinfo kommt sofort', async () => {
+  const { groupOf, waitingFor } = await import('../public/js/groups.js');
+  const of = (type, cat = 'Essen', blurb = '') => groupOf({ title: 'Haus Lotus', cat, blurb, g: { type } });
+  assert.deepEqual([of('dumpling restaurant'), of('chinese restaurant'), of('pizza restaurant'), of('restaurant'), of('chinese restaurant', 'Essen', 'Frische Pasta')], ['buns', 'china', 'pizza', null, 'italien']);
+  assert.equal(groupOf({ title: 'Din Tai Fung', cat: 'Essen' }), 'buns');
+
+  const P = (id, votes, x) => ({ id, title: `Pizza ${id}`, cat: 'Essen', votes: new Map(Object.entries(votes)), ...x });
+  const ask = (me, ...l) => (waitingFor(l, (p) => p.votes, me, ['s', 'm']).get('pizza') || []).map((x) => [x.p.id, x.mine, x.open]);
+  const neu = P('neu', { m: 1 }), all = P('alle', { s: 1, m: 2 }), nein = P('nein', { s: -1 });
+  assert.deepEqual(ask('m', neu, all), [['neu', true, ['s']]]);
+  assert.deepEqual(ask('s', neu, all, nein), [['neu', false, ['s']]]);
+  assert.deepEqual(ask('m', nein), [['nein', false, ['m']]], 'fremdes Nein bleibt bis zur eigenen Stimme verborgen');
+
+  const env = { DB: memoryD1(), FILES: new Map() }, later = [], ctx = { waitUntil: (p) => later.push(p) };
+  let asked = 0; env.AI = { run: async () => { asked++; return { response: { items: [{ i: 1, text: 'Suppendumplings in vielen Sorten, abends oft lange Schlange vor der Tür.', verdict: 'top' }] } }; } };
+  const call = async (path, method, body, token) => (await worker.fetch(new Request(`http://x${path}`, { method, headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined }), env, ctx)).json();
+  const { links: [{ token }] } = await call('/api/setup', 'POST', { trip: { name: 'T', dest: '', start: TRIP5[0], end: TRIP5[4] }, members: [{ key: 'A', name: 'Ada', role: 'admin' }], places: [{ title: 'Alt', cat: 'Sehen' }] });
+  const { id } = await call('/api/places', 'POST', { title: 'Haus Lotus', cat: 'Essen' }, token); await Promise.all(later);
+  const t = await call('/api/trip', 'GET', null, token), p = t.places.find((x) => x.id === id);
+  assert.equal(asked, 1); assert.equal(groupOf(p), 'buns');
+  assert.equal(t.places.find((x) => x.title === 'Alt').blurb, null, 'nur der neue Ort');
+});

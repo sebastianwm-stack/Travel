@@ -1,5 +1,5 @@
 // Kurzinfos zu Orten: ein bis zwei Sätze, wofür der Ort gut ist, was man bestellt, ein Tipp oder ein ehrlicher Haken.
-// Einmal am Tag (Cron) für Orte ohne Kurzinfo; ohne neue Orte passiert nichts. Jeder Ort bekommt genau eine.
+// Gleich beim Eintragen, sonst einmal am Tag (Cron) für Orte ohne Kurzinfo; ohne neue Orte passiert nichts. Jeder Ort bekommt genau eine.
 // Grundlage: Name, Lage, Kategorie, Notizen der Gruppe und, wenn ein Google-Schlüssel da ist, Googles
 // Kurzbeschreibung und einige Bewertungen (nur für die Anfrage, nicht gespeichert).
 import { googleKey, googleNotes } from './google.js';
@@ -65,12 +65,12 @@ async function askModel(env, user) {
 }
 
 // Schreibt Kurzinfos für bis zu `limit` Orte ohne Kurzinfo (optional nur einer Reise)
-export async function writeBlurbs(env, { limit = 60, tripId = null, debug = null } = {}) {
+export async function writeBlurbs(env, { limit = 60, tripId = null, ids = null, debug = null } = {}) {
   if (!env.AI) return { written: 0, left: 0, error: 'Keine KI-Anbindung' };
   const { results: rows } = await env.DB.prepare(
     `SELECT p.*, t.dest AS t_dest, t.gkey AS t_gkey FROM places p JOIN trips t ON t.id = p.trip_id
-     WHERE p.deleted = 0 AND p.blurb IS NULL AND p.blurb_tries < ? ${tripId ? 'AND p.trip_id = ?' : ''} ORDER BY p.created_at LIMIT ?`
-  ).bind(MAX_TRIES, ...(tripId ? [tripId] : []), limit).all();
+     WHERE p.deleted = 0 AND p.blurb IS NULL AND p.blurb_tries < ? ${tripId ? 'AND p.trip_id = ?' : ''} ${ids ? `AND p.id IN (${ids.map(() => '?').join(',')})` : ''} ORDER BY p.created_at LIMIT ?`
+  ).bind(MAX_TRIES, ...(tripId ? [tripId] : []), ...(ids || []), limit).all();
   let written = 0, error = null;
   for (let c = 0; c < rows.length; c += CHUNK) {
     const chunk = rows.slice(c, c + CHUNK);

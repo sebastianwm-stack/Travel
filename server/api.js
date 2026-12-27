@@ -95,7 +95,7 @@ function placeOut(p, google, assistants = []) {
 function gOut(p) {
   const g = safeJSON(p.ginfo || 'null', null);
   if (!g) return null;
-  return { rating: g.rating, n: g.n, hours: g.hours, web: g.web, maps: g.maps, photo: Boolean(g.photo), by: g.by, byUrl: g.byUrl, v: g.photo ? g.photo.slice(-8) : '' };
+  return { rating: g.rating, n: g.n, hours: g.hours, web: g.web, maps: g.maps, type: g.type || undefined, photo: Boolean(g.photo), by: g.by, byUrl: g.byUrl, v: g.photo ? g.photo.slice(-8) : '' };
 }
 function itemOut(i) {
   return { id: i.id, kind: i.kind, title: i.title, note: i.note, data: safeJSON(i.data, {}), ord: i.ord };
@@ -385,7 +385,11 @@ export async function handleApi(request, env, url, ctx) {
     if (SLOTS.includes(b.slot) && isDate(b.day)) await env.DB.prepare('UPDATE places SET slot = ? WHERE id = ?').bind(b.slot, id).run();
     if (typeof b.gplace === 'string' && /^[A-Za-z0-9_-]{10,300}$/.test(b.gplace)) await env.DB.prepare('UPDATE places SET gplace = ? WHERE id = ?').bind(b.gplace, id).run();
     if (me.role !== 'assistant') await env.DB.prepare('INSERT OR IGNORE INTO hearts (place_id, member_id) VALUES (?, ?)').bind(id, me.id).run();
-    if (googleKey(env, trip)) ctx?.waitUntil?.(fillPlaces(env, trip, { ids: [id], limit: 1 }).catch(() => {}));
+    // Google-Daten und danach gleich die Kurzinfo, damit der Ort sofort in die richtige Gruppe kommt. Assistenten schreiben ihre selbst.
+    ctx?.waitUntil?.((async () => {
+      if (googleKey(env, trip)) await fillPlaces(env, trip, { ids: [id], limit: 1 }).catch(() => {});
+      if (me.role !== 'assistant') await writeBlurbs(env, { ids: [id], limit: 1 }).catch(() => {});
+    })());
     return json({ id });
   }
 

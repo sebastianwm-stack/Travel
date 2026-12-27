@@ -4,7 +4,7 @@ import { todayIn, daysBetween } from './ui.js';
 import { frameOf } from './frame.js';
 import { norm } from './geo.js';
 import { standOf, weightOf, LATER } from './votes.js';
-import { groupsFor } from './groups.js';
+import { groupsFor, waitingFor } from './groups.js';
 
 export const S = {
   data: null,        // Antwort von /api/trip
@@ -147,6 +147,7 @@ export const groupsNow = () => {
   all.sort((a, b) => w(b) - w(a) || (b.g?.rating || 0) - (a.g?.rating || 0) || a.title.localeCompare(b.title, 'de'));
   return groupsFor(all, { limits: trip().limits, duels: S.data.duels, members: ids() });
 };
+export const groupsWaiting = () => (steps() ? waitingFor(S.data.places, (p) => votesOf(p.id), me().id, ids()) : new Map());
 export const scoreOf = (p) => (steps() ? (myVote(p.id) ? weightOf(votesOf(p.id), ids(), p.decision) ?? -1 : 0) : heartsOf(p.id).length);
 
 export function heartsOf(placeId) {

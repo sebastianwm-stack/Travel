@@ -11,7 +11,7 @@ export const GROUPS = {
   burger: g('Burger', 1, FOOD, /burger|\bsmash/),
   bagel: g('Bagels', 1, FOOD, /b(a|ei)gel/),
   fisch: g('Fish and Chips', 1, FOOD, /(fish|cod)[ -](and|&|n'?)[ -]chips|superfish/),
-  buns: g('Bao und Dumplings', 1, FOOD, /\bbaos?\b|dim sum|(kantonesische|bao|steamed)[ -]buns|dumpling/),
+  buns: g('Bao und Dumplings', 1, FOOD, /\bbaos?\b|dim sum|din tai fung|(kantonesische|bao|steamed)[ -]buns|dumpling/),
   sandwich: g('Sandwiches', 1, FOOD, /sandwich|\bsandos?\b|panini|ciabatta/),
   austern: g('Austern', 1, FOOD, /austern|oyster/),
   steak: g('Steak', 1, FOOD, /steak(?! tart)/),
@@ -25,17 +25,17 @@ export const GROUPS = {
   eis: g('Eis und Frozen Yogurt', 1, FOOD, /\beis(diele|creme)?\b|gelat|ice cream|froz?en yogh?urt|soft-serve|shave ice/),
   pancakes: g('Pancakes', 1, FOOD, /pancake|griddle/),
   // Küchen
-  italien: g('Italienisch', 1, MEAL, /\bpasta|italien|trattoria|trüffelpasta|venezianisch/, { wide: true }),
+  italien: g('Italienisch', 1, MEAL, /\bpasta|italien|\bitalian restaurant|trattoria|trüffelpasta|venezianisch/, { wide: true }),
   korea: g('Koreanisch', 1, MEAL, /korea|kimch|bibimbap/, { wide: true }),
-  china: g('Chinesisch', 1, FOOD, /chinesisch(?!e burger)|sichuan|szechuan|kantonesisch/, { wide: true }),
+  china: g('Chinesisch', 1, FOOD, /chinesisch(?!e burger)|chinese restaurant|taiwan|sichuan|szechuan|kantonesisch/, { wide: true }),
   thai: g('Thailändisch', 1, MEAL, /\bthai/, { wide: true }),
   vietnam: g('Vietnamesisch', 1, FOOD, /vietnam|\bpho\b|rinderpho|banh mi/, { wide: true }),
-  indien: g('Indisch', 1, MEAL, /\bindisch|bombay|\bcurry\b|dishoom/, { wide: true }),
+  indien: g('Indisch', 1, MEAL, /\bindisch|indian restaurant|bombay|\bcurry\b|dishoom/, { wide: true }),
   nahost: g('Döner, Falafel und Nahost', 1, MEAL, /doner|kebab|falafel|nahostlich|borekas|levantin/, { wide: true }),
-  frankreich: g('Französisch', 1, MEAL, /franzosisch|brasserie|bistro/, { wide: true }),
+  frankreich: g('Französisch', 1, MEAL, /franzosisch|french restaurant|brasserie|bistro/, { wide: true }),
   tapas: g('Tapas', 1, MEAL, /\btapas/, { wide: true }),
   pubs: g('Pubs', 1, ['Essen', 'Nachts'], /(gastro)?pub\b/, { wide: true }),
-  kuchen: g('Kuchen und Desserts', 2, FOOD, /kuchen|cheesecake|cupcake|dessert|crumble|patisserie|churros/, { wide: true }),
+  kuchen: g('Kuchen und Desserts', 2, FOOD, /kuchen|cheesecake|cupcake|dessert|\bcake|crumble|patisserie|churros/, { wide: true }),
   ketten: g('Kaffeeketten', 1, FOOD, /starbucks|joe & the juice|\bpret\b|costa coffee|dunkin/, { title: true }),
   matcha: g('Matcha', 2, ['Café'], /matcha/, { wide: true }),
   // Sehen und Erleben
@@ -59,15 +59,16 @@ const MARKET = /market|markt|mercado|marché/i;
 export const isMarket = (p) => MARKET.test(p.title || '');
 
 // Höchstens eine Gruppe je Ort. Genaues vor Allgemeinem, der Name vor der Kurzinfo (sonst Notiz), dort zählt das zuerst Genannte.
+// Sagt beides nichts, etwa bei einem gerade erst eingetragenen Ort, hilft Googles Art ("dumpling restaurant").
 const known = new Map();
 export function groupOf(p) {
-  const about = p.blurb || p.note || '', key = `${p.cat}|${p.title}|${about}`;
+  const about = p.blurb || p.note || '', type = p.g?.type || '', key = `${p.cat}|${p.title}|${about}|${type}`;
   if (known.has(key)) return known.get(key);
   const title = flat(p.title), blurb = flat(about), all = Object.entries(GROUPS).filter(([, x]) => x.cats.includes(p.cat));
   const first = (list, t) => list.map(([k, x]) => [k, t.search(x.is)]).filter(([, i]) => i >= 0).sort((a, b) => a[1] - b[1])[0]?.[0];
   const sharp = all.filter(([, x]) => !x.wide && !x.title), wide = all.filter(([, x]) => x.wide), named = all.filter(([, x]) => x.title);
   const market = isMarket(p) && p.cat === 'Shopping';
-  const hit = (!market && (first(sharp, title) || first(named.filter(([k]) => k !== 'markte'), title) || first(sharp, blurb) || first(wide, title) || first(wide, blurb))) || first(named, title) || null;
+  const hit = (!market && (first(sharp, title) || first(named.filter(([k]) => k !== 'markte'), title) || first(sharp, blurb) || first(wide, title) || first(wide, blurb))) || first(named, title) || (!market && type && (first(sharp, type) || first(wide, type))) || null;
   if (known.size > 3000) known.clear();
   known.set(key, hit);
   return hit;
@@ -77,6 +78,18 @@ export const limitOf = (kind, limits) => (limits?.[kind] > 0 ? limits[kind] : GR
 const MOST = 8; // mehr Orte je Duell will niemand vergleichen
 // wanted: Orte, die alle wollen, das Beliebteste zuerst. duels: [gruppe, mitglied, [ids, liebster zuerst]].
 // Entschieden ist eine Gruppe, wenn alle ihre Orte sortiert haben. Dann kommen nur die ersten `max` in den Plan.
+// Orte, die in eine Gruppe gehören, bei denen aber noch eine Stimme fehlt: votes gibt je Ort Mitglied -> Stimme
+export function waitingFor(places, votes, me, members) {
+  const by = new Map();
+  for (const p of places) {
+    const v = votes(p), mine = v.get(me) || 0, open = members.filter((m) => !v.get(m)), kind = open.length && !p.decision && groupOf(p);
+    // was andere gestimmt haben, sieht man erst nach der eigenen Stimme
+    if (!kind || mine < 0 || (mine && members.some((m) => v.get(m) < 0))) continue;
+    by.set(kind, [...(by.get(kind) || []), { p, mine: mine > 0, open }]);
+  }
+  return by;
+}
+
 export function groupsFor(wanted, { limits = {}, duels = [], members = [] } = {}) {
   const by = new Map();
   for (const p of wanted) { const k = groupOf(p); if (k) by.set(k, [...(by.get(k) || []), p]); }

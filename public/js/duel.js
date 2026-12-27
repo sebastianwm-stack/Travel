@@ -1,6 +1,6 @@
 // Ähnliche Orte im Duell: Karten unter "Wir", das Duell selbst und die Grenze je Gruppe.
 import { esc, ICON, toast, openSheet, closeSheet } from './ui.js';
-import { S, me, member, mutate, place, groupsNow } from './state.js';
+import { S, me, member, mutate, place, groupsNow, groupsWaiting } from './state.js';
 import { register, photo, areaOf, mapsUrl } from './components.js';
 import { ANY, GROUPS, duelOf } from './groups.js';
 
@@ -8,25 +8,32 @@ export const openDuels = () => groupsNow().filter((g) => g.needed && g.open.incl
 const names = (l) => l.map((m) => esc(member(m)?.name || '')).join(' und ');
 const titles = (l) => l.map((p) => esc(p.title)).join(', ');
 
-function card(g) {
+// Neu eingetragen oder noch nicht von allen abgestimmt: gehört dazu, kommt aber erst danach ins Duell
+function waiting(l = []) {
+  const line = (list, before, after) => (list.length ? `<p class="hint grp-w">${before} ${list.slice(0, 3).map((x) => `<button class="link" data-act="openPlace" data-id="${x.p.id}">${esc(x.p.title)}</button>`).join(', ')}${list.length > 3 ? ` und ${list.length - 3} mehr` : ''}. ${after}</p>` : '');
+  const mine = l.filter((x) => x.mine), who = [...new Set(mine.flatMap((x) => x.open))];
+  return line(l.filter((x) => !x.mine), 'Deine Stimme fehlt noch bei', 'Wollen es alle, kommt es ins Duell.') + line(mine, `Wartet auf die Stimme von ${names(who)}:`, 'Danach kommt es ins Duell.');
+}
+
+function card(g, wait) {
   const mine = g.open.includes(me().id), others = g.open.filter((m) => m !== me().id), planned = g.drop.filter((p) => p.day);
   const state = !g.needed ? '<p class="hint">Kein Duell nötig, alle dürfen in den Plan.</p>'
     : g.decided ? `<p class="hint"><b>In den Plan: ${titles(g.keep)}.</b>${g.tie ? ' Es war Gleichstand, vorn liegt, was mehr Stimmen oder die bessere Bewertung hat.' : ''}${planned.length ? ` Noch im Plan, obwohl ausgeschieden: ${titles(planned)}.` : ''}</p>`
       : mine ? '' : `<p class="hint">Du bist durch. ${names(others)} ${others.length === 1 ? 'fehlt' : 'fehlen'} noch.</p>`;
   return `<article class="grp"><div class="grp-h"><h3>${esc(g.label)}</h3><span class="cnt">${g.list.length}</span></div>
     <div class="grp-ps">${g.list.map((p) => `<button data-act="openPlace" data-id="${p.id}" class="${g.decided ? (g.keep.includes(p) ? 'win' : 'lost') : ''}">${photo(p)}<b>${g.keep.includes(p) ? ICON.check : ''}${esc(p.title)}</b></button>`).join('')}</div>
-    ${state}
+    ${state}${waiting(wait)}
     <div class="grp-f"><div class="seg" role="group" aria-label="Wie viele davon in den Plan dürfen"><span>Höchstens</span>${[1, 2, 3, ANY].map((n) => `<button class="${g.max === n ? 'on' : ''}" aria-pressed="${g.max === n}" data-act="groupMax" data-kind="${g.kind}" data-n="${n}">${n === ANY ? 'Egal' : n}</button>`).join('')}</div>
       ${g.needed ? `<button class="btn sm ${mine ? 'primary' : ''}" data-act="duel" data-kind="${g.kind}">${mine ? 'Duell starten' : 'Nochmal'}</button>` : ''}</div></article>`;
 }
 
 export function groupsHTML() {
-  const list = groupsNow();
+  const list = groupsNow(), wait = groupsWaiting();
   if (!list.length) return '';
   const rank = (g) => (g.needed && g.open.includes(me().id) ? 0 : g.needed ? 1 : 2);
   return `<section class="block"><div class="block-h"><h2>Ähnliche Orte</h2><span class="cnt">${list.length}</span></div>
     <p class="hint">Davon braucht ihr nicht alle. Im Duell wählt jeder für sich, die Favoriten kommen in den Plan.</p>
-    ${[...list].sort((a, b) => rank(a) - rank(b)).map(card).join('')}</section>`;
+    ${[...list].sort((a, b) => rank(a) - rank(b)).map((g) => card(g, wait.get(g.kind))).join('')}</section>`;
 }
 
 export function duelTeaser() {

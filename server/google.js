@@ -92,6 +92,7 @@ export function ginfoOf(g) {
     rating: g.rating ?? null, n: g.userRatingCount ?? null,
     hours: g.regularOpeningHours?.weekdayDescriptions || null,
     web: g.websiteUri || null, maps: g.googleMapsUri || null,
+    type: (g.primaryType || '').replace(/_/g, ' ') || null,
     photo: ph?.name || null, by: by?.displayName || null, byUrl: by?.uri || null,
     at: Date.now(),
   };
