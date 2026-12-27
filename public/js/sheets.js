@@ -7,7 +7,7 @@ import { openDuels } from './duel.js';
 import { parseVote, LATER } from './votes.js';
 import { reasonFor } from './timing.js';
 import { castVote, standBox, standTag } from './vote.js';
-import { sticker, avatars, routeUrl, register, photo, ownCredit, resolveImages, mapsUrl, blurbHTML, voteButtons } from './components.js';
+import { sticker, avatars, routeUrl, register, photo, photoCredit, resolveImages, mapsUrl, blurbHTML, voteButtons } from './components.js';
 import { findImage } from './images.js';
 import { CAT_NAMES } from './themes.js';
 import { liveSearch, resultHTML } from './search.js';
@@ -116,7 +116,7 @@ export function openPlace(id) {
     const gmaps = mapsUrl(p);
     const sheet = openSheet(`
       <div class="sh-head">${sticker(p.cat)}<button class="icon" data-close aria-label="Schließen">${ICON.close}</button></div>
-      <figure class="sh-ph ${p.image || p.g?.photo ? '' : 'art'}">${photo(p)}${p.g?.photo ? `<figcaption>${p.g.by ? `Foto: ${p.g.byUrl ? `<a href="${esc(p.g.byUrl)}" target="_blank" rel="noopener">${esc(p.g.by)}</a>` : esc(p.g.by)} · ` : ''}Google</figcaption>` : ownCredit(p) ? `<figcaption>${ownCredit(p)}</figcaption>` : ''}</figure>
+      <figure class="sh-ph ${p.image || p.g?.photo ? '' : 'art'}">${photo(p)}${photoCredit(p)}</figure>
       <h2>${esc(p.title)}</h2>
       ${p.area ? `<p class="ar">${esc(p.area)}</p>` : ''}
       ${Number.isFinite(p.lat) ? '' : `<div class="row-btns"><button class="btn sm" data-locate>${ICON.map}Lage setzen</button></div>`}

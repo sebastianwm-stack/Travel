@@ -2,7 +2,7 @@
 import { api, getToken, setToken, forgetToken, rememberTrip, myTrips, cachedState, ApiError } from './api.js';
 import { S, refresh, onChange, trip, me } from './state.js';
 import { esc, ICON, toast, sheetOpen, closeSheet, openSheet, ago, fmtShort } from './ui.js';
-import { actions } from './components.js';
+import { actions, latePhotos } from './components.js';
 import { viewToday, viewIdeas, viewInfos, mountView } from './views.js';
 import { viewPlan, mountPlan, planUi } from './plan.js';
 import { themeFor, skylineSVG } from './themes.js';
@@ -104,6 +104,7 @@ function scheduleRender() {
   });
 }
 onChange(scheduleRender);
+onChange(() => { if (sheetOpen()) latePhotos(document.getElementById('sheet')); });
 // Haben die anderen inzwischen zugestimmt? Zeigen, sobald kein Fenster offen ist
 const agreed = () => { if (S.fresh && S.data && !overlayOpen()) checkAgreed(); };
 onChange(() => agreed());

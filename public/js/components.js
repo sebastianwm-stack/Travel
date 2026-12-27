@@ -48,6 +48,7 @@ export const areaOf = (p) => (p.area && p.area.trim().toLowerCase() !== p.title.
 // Bild eines Ortes: Foto (https-Link oder eigenes Foto file:<id>) über einer Illustration.
 // Fehlt das Foto oder lädt es nicht, bleibt die Illustration sichtbar.
 export const ownCredit = (p) => (!p.image || !p.imageCredit?.t ? '' : p.imageCredit.l ? `<a href="${esc(p.imageCredit.l)}" target="_blank" rel="noopener">Foto: ${esc(p.imageCredit.t)}</a>` : `Foto: ${esc(p.imageCredit.t)}`);
+export const photoCredit = (p) => p.g?.photo ? `<figcaption>${p.g.by ? `Foto: ${p.g.byUrl ? `<a href="${esc(p.g.byUrl)}" target="_blank" rel="noopener">${esc(p.g.by)}</a>` : esc(p.g.by)} · ` : ''}Google</figcaption>` : ownCredit(p) ? `<figcaption>${ownCredit(p)}</figcaption>` : '';
 export function photo(p, cls = '') {
   const alt = esc(p.title);
   const c = CATS[p.cat] || CATS.Sehen;
@@ -57,7 +58,21 @@ export function photo(p, cls = '') {
   if (p.g?.photo) img = `<img class="ph" src="/api/gphoto/${esc(p.id)}?v=${esc(p.g.v || '')}"${p.image ? ` data-own="${esc(p.image)}" data-own-credit="${esc(ownCredit(p))}"` : ''} alt="${alt}" loading="lazy" decoding="async">`;
   else if (p.image?.startsWith('file:')) img = `<img class="ph" data-file-img="${esc(p.image.slice(5))}" alt="${alt}">`;
   else if (p.image) img = `<img class="ph" src="${esc(p.image)}" alt="${alt}" loading="lazy" decoding="async" referrerpolicy="no-referrer">`;
-  return `<span class="phw ${cls}">${art}${img}</span>`;
+  return `<span class="phw ${cls}"${img ? '' : ` data-nophoto="${esc(p.id)}"`}>${art}${img}</span>`;
+}
+// Ein Fenster bleibt beim Auffrischen stehen. Kommt ein Foto erst nach, während es offen ist, wird nur das Bild getauscht.
+export function latePhotos(root) {
+  root.querySelectorAll('.phw[data-nophoto]').forEach((old) => {
+    const p = S.data?.places.find((x) => x.id === old.dataset.nophoto);
+    if (!p || !(p.g?.photo || p.image)) return;
+    const box = document.createElement('div'), fig = old.closest('figure.sh-ph');
+    box.innerHTML = photo(p);
+    const neu = box.firstElementChild;
+    neu.className = old.className;
+    old.replaceWith(neu);
+    if (fig) { fig.classList.remove('art'); fig.insertAdjacentHTML('beforeend', photoCredit(p)); }
+    resolveImages(neu);
+  });
 }
 export function resolveImages(root) {
   root.querySelectorAll('img[data-file-img]:not([src])').forEach(async (img) => {
