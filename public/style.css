@@ -415,6 +415,9 @@ details.edit .form { margin-top: 10px; }
 .tag-zeit { background: #FFD6EF; }
 .sc-why { font-size: 13px; line-height: 1.35; color: #3A3833; }
 .btn.wide { white-space: normal; }
+.mem.ai { display: grid; grid-template-columns: 38px minmax(0, 1fr); gap: 10px 12px; }
+.mem.ai .ic { width: 38px; height: 38px; }
+.ai-btns { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .sug b em { display: table; margin: 4px 0 0; }
 .sug b small { display: block; margin-top: 3px; font-weight: 600; font-size: 12.5px; line-height: 1.35; color: var(--mute); }
 .hint.warn { background: #FFF0EC; border-radius: 12px; padding: 10px 12px; color: var(--ink); }

@@ -74,6 +74,10 @@ function tripOut(trip) {
 
 // google: ohne Schlüssel gehen keine Google-Daten an die App (Fotos laden dann nicht, Öffnungszeiten veralten).
 // Sie bleiben gespeichert und sind mit einem neuen Schlüssel sofort wieder da.
+const PLANNING = ['day', 'slot', 'time', 'ord', 'booked', 'decision'];
+const NO_PLANNING = 'Einplanen machen die Mitreisenden selbst. Neue Orte landen bei den Ideen.';
+const NOT_YOURS = 'Ändern, bewerten und entfernen kannst du nur Orte, die du selbst eingetragen hast (in reise_ansehen mit von_dir).';
+const ownsAi = (me, t) => me.role === 'member' && t?.role === 'assistant' && t.owner === me.id;
 function placeOut(p, google, assistants = []) {
   return {
     id: p.id, title: p.title, area: p.area, cat: p.cat, note: p.note, lat: p.lat, lng: p.lng, approx: !!p.approx,
@@ -257,6 +261,8 @@ export async function handleApi(request, env, url, ctx) {
   const { me, trip } = session;
   if (env.GOOGLE_PLACES_KEY) trip.genv = true;
   const isAdmin = me.role === 'admin';
+  // Assistenten von Mitreisenden sind Ideengeber: nur eigene Orte, kein Tagesplan. So kommen sich mehrere nicht in die Quere.
+  const light = me.role === 'assistant' && Boolean(me.owner) && (await env.DB.prepare('SELECT role FROM members WHERE id = ?').bind(me.owner).first())?.role !== 'admin';
   const now = Date.now();
   let m;
 
@@ -269,7 +275,8 @@ export async function handleApi(request, env, url, ctx) {
       ...(locating ? { locating } : {}),
       me: publicMember(me), trip: tripOut(trip),
       members: s.members.map(publicMember),
-      ...(isAdmin ? { assistants: s.assistants.map(publicMember) } : {}),
+      // den eigenen Assistenten verwaltet jeder selbst, die Reiseleitung sieht alle
+      assistants: me.role === 'assistant' ? [] : s.assistants.filter((a) => isAdmin || a.owner === me.id).map((a) => ({ ...publicMember(a), owner: a.owner || null, light: Boolean(a.owner) && s.members.find((x) => x.id === a.owner)?.role !== 'admin' })),
       places: s.places.map((p) => placeOut(p, Boolean(googleKey(env, trip)), s.assistants)),
       hearts: s.hearts.map((h) => [h.place_id, h.member_id, h.level]),
       nopes: s.nopes.map((h) => [h.place_id, h.member_id]),
@@ -315,11 +322,15 @@ export async function handleApi(request, env, url, ctx) {
     if (me.role !== 'assistant') return fail(403, 'Das ist nur für KI-Assistenten.');
     const { list } = await body(request);
     if (!Array.isArray(list) || !list.length || list.length > 40) return fail(400, 'Bitte 1 bis 40 Orte angeben.');
+    if (light) {
+      const { results } = await env.DB.prepare('SELECT id FROM places WHERE trip_id = ? AND created_by = ? AND deleted = 0').bind(trip.id, me.id).all();
+      if (list.some((x) => !results.some((p) => p.id === x.id))) return fail(403, NOT_YOURS);
+    }
     await env.DB.batch(list.map((x) => env.DB.prepare('UPDATE places SET blurb = ?, blurb_v = ?, blurb_by = ? WHERE id = ? AND trip_id = ? AND deleted = 0')
       .bind(cleanBlurb(str(x.text, 200)), ['top', 'ok', 'meh'].includes(x.verdict) ? x.verdict : 'ok', me.id, str(x.id, 40), trip.id)));
     return json({ ok: true });
   }
-  if (path === '/mcp-check') return json({ ok: true });
+  if (path === '/mcp-check') return json({ ok: true, light });
 
   if (path === '/me' && method === 'PATCH') {
     const b = await body(request);
@@ -332,6 +343,7 @@ export async function handleApi(request, env, url, ctx) {
   // --- Orte ---
   if (path === '/places' && method === 'POST') {
     const b = await body(request);
+    if (light && PLANNING.some((k) => k in b)) return fail(403, NO_PLANNING);
     let info = {};
     if (b.link) {
       let link = str(b.link, 1000);
@@ -358,8 +370,10 @@ export async function handleApi(request, env, url, ctx) {
   if ((m = path.match(/^\/places\/([a-z0-9]+)$/))) {
     const p = await env.DB.prepare('SELECT * FROM places WHERE id = ? AND trip_id = ? AND deleted = 0').bind(m[1], trip.id).first();
     if (!p) return fail(404, 'Ort nicht gefunden.');
+    if (light && p.created_by !== me.id) return fail(403, NOT_YOURS);
     if (method === 'PATCH') {
       const b = await body(request);
+      if (light && PLANNING.some((k) => k in b)) return fail(403, NO_PLANNING);
       const f = {};
       if ('title' in b) f.title = str(b.title, 200) || p.title;
       if ('area' in b) f.area = str(b.area, 120);
@@ -391,6 +405,7 @@ export async function handleApi(request, env, url, ctx) {
       return json({ ok: true });
     }
     if (method === 'DELETE') {
+      if (light && p.day) return fail(403, 'Der Ort ist schon eingeplant, entfernen können ihn nur die Mitreisenden.');
       await env.DB.prepare('UPDATE places SET deleted = 1, updated_at = ? WHERE id = ?').bind(now, p.id).run();
       return json({ ok: true });
     }
@@ -592,21 +607,29 @@ export async function handleApi(request, env, url, ctx) {
     return json({ code, multi: !!b.multi, expiresAt: now + 14 * 864e5 });
   }
   if (path === '/members' && method === 'POST') {
-    if (!isAdmin) return fail(403, 'Nur die Reiseleitung kann einladen.');
     const b = await body(request);
-    const name = str(b.name, 40);
+    if (!isAdmin && !(me.role === 'member' && b.role === 'assistant')) return fail(403, 'Nur die Reiseleitung kann einladen.');
+    let name = str(b.name, 40);
     if (!name) return fail(400, 'Bitte einen Namen angeben.');
     const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM members WHERE trip_id = ?').bind(trip.id).first();
     const id = rid();
     const role = ['admin', 'assistant'].includes(b.role) ? b.role : 'member';
     const token = role === 'assistant' ? newMcpToken() : newToken();
-    await env.DB.prepare('INSERT INTO members (id, trip_id, name, color, role, token_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .bind(id, trip.id, name, COLORS[count.n % COLORS.length], role, await sha256(token), now).run();
-    return json({ id, token });
+    if (role === 'assistant') {
+      // zwei "Muse" in einer Reise auseinanderhalten
+      const { results } = await env.DB.prepare("SELECT name, owner FROM members WHERE trip_id = ? AND role = 'assistant'").bind(trip.id).all();
+      if (!isAdmin && results.filter((r) => r.owner === me.id).length >= 3) return fail(400, 'Mehr als drei Assistenten gehen nicht. Entferne erst einen.');
+      const taken = (x) => results.some((r) => norm(r.name) === norm(x));
+      if (taken(name)) name = `${name} von ${me.name}`.slice(0, 40);
+      if (taken(name)) return fail(409, `${name} gibt es schon.`);
+    }
+    await env.DB.prepare('INSERT INTO members (id, trip_id, name, color, role, token_hash, created_at, owner) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, trip.id, name, COLORS[count.n % COLORS.length], role, await sha256(token), now, role === 'assistant' ? me.id : null).run();
+    return json({ id, token, name });
   }
   if ((m = path.match(/^\/members\/([a-z0-9]+)\/link$/)) && method === 'POST') {
-    if (!isAdmin && m[1] !== me.id) return fail(403, 'Nur die Reiseleitung kann Links erneuern.');
-    const t = await env.DB.prepare('SELECT id, role FROM members WHERE id = ? AND trip_id = ?').bind(m[1], trip.id).first();
+    const t = await env.DB.prepare('SELECT id, role, owner FROM members WHERE id = ? AND trip_id = ?').bind(m[1], trip.id).first();
+    if (!isAdmin && m[1] !== me.id && !ownsAi(me, t)) return fail(403, 'Nur die Reiseleitung kann Links erneuern.');
     if (!t) return fail(404, 'Person nicht gefunden.');
     const token = t.role === 'assistant' ? newMcpToken() : newToken();
     await env.DB.prepare('UPDATE members SET token_hash = ? WHERE id = ?').bind(await sha256(token), t.id).run();
@@ -615,9 +638,12 @@ export async function handleApi(request, env, url, ctx) {
     return json({ token });
   }
   if ((m = path.match(/^\/members\/([a-z0-9]+)$/)) && method === 'DELETE') {
-    if (!isAdmin || m[1] === me.id) return fail(403, 'Das geht nicht.');
-    await env.DB.prepare('DELETE FROM member_tokens WHERE member_id IN (SELECT id FROM members WHERE id = ? AND trip_id = ?)').bind(m[1], trip.id).run();
-    await env.DB.prepare('DELETE FROM members WHERE id = ? AND trip_id = ?').bind(m[1], trip.id).run();
+    const t = await env.DB.prepare('SELECT id, role, owner FROM members WHERE id = ? AND trip_id = ?').bind(m[1], trip.id).first();
+    if (m[1] === me.id || !(isAdmin || ownsAi(me, t))) return fail(403, 'Das geht nicht.');
+    // wer geht, nimmt seinen Assistenten mit: dessen Schlüssel gilt dann auch nicht mehr
+    const gone = "SELECT id FROM members WHERE trip_id = ?2 AND (id = ?1 OR (role = 'assistant' AND owner = ?1))";
+    await env.DB.prepare(`DELETE FROM member_tokens WHERE member_id IN (${gone})`).bind(m[1], trip.id).run();
+    await env.DB.prepare(`DELETE FROM members WHERE id IN (${gone})`).bind(m[1], trip.id).run();
     return json({ ok: true });
   }
 

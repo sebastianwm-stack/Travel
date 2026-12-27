@@ -229,10 +229,10 @@ function googleBlock() {
 function assistantBlock() {
   const list = S.data.assistants || [];
   return `<section class="block"><div class="block-h"><h2>KI-Zugang</h2></div>
-    <p class="hint">Ein Assistent wie Muse kann direkt Orte eintragen und einplanen, ohne Browser. Er zählt nicht zur Bande. Flüge, Dateien und Kommentare sieht er nicht.</p>
-    <div class="members">${list.map((a) => `<div class="mem"><span class="ic">${ICON.spark}</span><span><b>${esc(a.name)}</b><small>${a.lastSeen ? `zuletzt ${ago(a.lastSeen)}` : 'noch nicht verbunden'}</small></span>
-      <button class="btn sm" data-act="aiKey" data-id="${a.id}" data-name="${esc(a.name)}">Verbinden</button>
-      <button class="btn sm ghost" data-act="aiOff" data-id="${a.id}" data-name="${esc(a.name)}">Entfernen</button></div>`).join('')}</div>
+    <p class="hint">${me().role === 'admin' ? 'Ein Assistent wie Muse trägt direkt Orte ein, bewertet und plant, ohne Browser. Die Assistenten der anderen geben nur eigene Ideen dazu.' : 'Dein Assistent, zum Beispiel Muse, trägt Orte direkt bei den Ideen ein und bewertet sie. Orte von anderen und den Tagesplan fasst er nicht an.'} Flüge, Dateien und Kommentare sieht er nicht.</p>
+    <div class="members">${list.map((a) => `<div class="mem ai"><span class="ic">${ICON.spark}</span><span><b>${esc(a.name)}</b><small>${a.owner && a.owner !== me().id && !a.name.endsWith(` von ${member(a.owner)?.name}`) ? `von ${esc(member(a.owner)?.name || 'jemandem')}, ` : ''}${a.light && me().role === 'admin' ? 'nur eigene Ideen, ' : ''}${a.lastSeen ? `zuletzt ${ago(a.lastSeen)}` : 'noch nicht verbunden'}</small></span>
+      <span class="ai-btns"><button class="btn sm" data-act="aiKey" data-id="${a.id}" data-name="${esc(a.name)}">Verbinden</button>
+      <button class="btn sm ghost" data-act="aiOff" data-id="${a.id}" data-name="${esc(a.name)}">Entfernen</button></span></div>`).join('')}</div>
     <button class="btn wide${list.length ? ' ghost' : ' primary'}" data-act="aiNew">${ICON.plus}Assistent hinzufügen</button></section>`;
 }
 function showAiKey(name, token) {
@@ -243,7 +243,7 @@ function showAiKey(name, token) {
     <button class="btn primary wide" data-copy="msg">${ICON.link}Text kopieren</button>
     <p class="hint">2. Wenn ${esc(name)} nach dem Schlüssel fragt, diesen einfügen. Er wird nur jetzt angezeigt.</p>
     <button class="btn wide" data-copy="key">${ICON.link}Schlüssel kopieren</button>
-    <p class="hint">Wer den Schlüssel hat, kann die Orte dieser Reise sehen und ändern. Mit "Entfernen" ist er sofort ungültig.</p>`, { tall: true });
+    <p class="hint">Wer den Schlüssel hat, kann die Orte dieser Reise sehen und ${me().role === 'admin' ? 'ändern' : 'neue eintragen'}. Mit "Entfernen" ist er sofort ungültig.</p>`, { tall: true });
   sheet.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-copy]');
     if (!b) return;
@@ -324,7 +324,7 @@ export function viewInfos() {
       ${isAdmin ? `<button class="btn primary wide" data-act="invite">${ICON.plus}Jemanden einladen</button>` : ''}
       <button class="btn wide ghost" data-act="trips">Andere Reise öffnen</button>
     </section>
-    ${isAdmin ? assistantBlock() : ''}
+    ${assistantBlock()}
 
     <section class="block"><div class="block-h"><h2>Abendbriefing</h2></div>
       <p class="hint">Um ${t.briefingHour} Uhr Ortszeit kommt der Plan für morgen aufs Handy, am Abend vor dem Abflug schon zu Hause.</p>
@@ -423,7 +423,7 @@ register({
   aiNew: async () => {
     const name = prompt('Wie heißt der Assistent?', 'Muse')?.trim();
     if (!name) return;
-    try { const r = await mutate('/members', { method: 'POST', body: { name, role: 'assistant' } }); showAiKey(name, r.token); } catch (err) { toast(err.message); }
+    try { const r = await mutate('/members', { method: 'POST', body: { name, role: 'assistant' } }); showAiKey(r.name || name, r.token); } catch (err) { toast(err.message); }
   },
   aiKey: async (el) => {
     const { id, name } = el.dataset;

@@ -860,3 +860,68 @@ test('Vorplanen: Wunsch vor Rest, Markttag, frühe Orte vormittags, Entferntes f
   assert.ok(where.weit);
   assert.ok(!JSON.stringify(d).includes('schlaf'));
 });
+
+test('Jeder verbindet seinen eigenen Assistenten, fremde bleiben tabu', async () => {
+  const env = { DB: memoryD1(), FILES: new Map() };
+  const call = async (path, { method = 'GET', body, token } = {}) => { const r = await worker.fetch(new Request(`http://x${path}`, { method, headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined }), env); return { status: r.status, ...(await r.json().catch(() => ({}))) }; };
+  const setup = await call('/api/setup', { method: 'POST', body: { trip: { name: 'Lissabon', dest: '', start: '2027-03-01', end: '2027-03-02' }, members: [{ key: 'A', name: 'Ada', role: 'admin' }, { key: 'B', name: 'Bea' }, { key: 'C', name: 'Cem' }], places: [{ title: 'Turm', cat: 'Sehen' }] } });
+  const [ada, bea, cem] = setup.links.map((l) => l.token);
+  const add = (token, body) => call('/api/members', { method: 'POST', token, body });
+  const list = async (token) => (await call('/api/trip', { token })).assistants.map((a) => a.name);
+  const mcp = (token) => call('/mcp', { method: 'POST', token, body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'reise_ansehen', arguments: {} } } });
+
+  const a = await add(ada, { name: 'Robo', role: 'assistant' });
+  const b = await add(bea, { name: 'Robo', role: 'assistant' });
+  assert.deepEqual([b.status, b.name], [200, 'Robo von Bea']);
+  assert.equal((await add(bea, { name: 'Robo', role: 'assistant' })).status, 409);
+  assert.ok((await mcp(b.token)).result);
+
+  // Mitreisende laden weiterhin niemanden ein, Assistenten legen nichts an
+  for (const role of ['member', 'admin', undefined]) assert.equal((await add(bea, { name: 'Neu', role })).status, 403);
+  assert.equal((await add(b.token, { name: 'Zweitbot', role: 'assistant' })).status, 401); // Schlüssel gilt nur für /mcp
+
+  assert.deepEqual([await list(ada), await list(bea), await list(cem)], [['Robo', 'Robo von Bea'], ['Robo von Bea'], []]);
+  for (const [token, id] of [[bea, a.id], [cem, b.id]]) {
+    assert.equal((await call(`/api/members/${id}/link`, { method: 'POST', token })).status, 403);
+    assert.equal((await call(`/api/members/${id}`, { method: 'DELETE', token })).status, 403);
+  }
+  const fresh = await call(`/api/members/${b.id}/link`, { method: 'POST', token: bea });
+  assert.deepEqual([(await mcp(b.token)).status, (await mcp(fresh.token)).status], [401, 200]);
+
+  // Geht Bea, gilt auch der Schlüssel des Assistenten nicht mehr, der andere bleibt
+  const beaId = (await call('/api/trip', { token: bea })).me.id;
+  assert.equal((await call(`/api/members/${beaId}`, { method: 'DELETE', token: ada })).status, 200);
+  assert.equal((await mcp(fresh.token)).status, 401);
+  assert.deepEqual(await list(ada), ['Robo']);
+});
+
+test('Assistent eines Mitreisenden: eigene Ideen ja, Fremdes und Plan nein', async () => {
+  const env = { DB: memoryD1(), FILES: new Map() };
+  const call = async (path, { method = 'GET', body, token } = {}) => (await worker.fetch(new Request(`http://x${path}`, { method, headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: body ? JSON.stringify(body) : undefined }), env)).json();
+  const setup = await call('/api/setup', { method: 'POST', body: { trip: { name: 'Lissabon', dest: '', start: '2027-03-01', end: '2027-03-02' }, members: [{ key: 'A', name: 'Ada', role: 'admin' }, { key: 'B', name: 'Bea' }], places: [{ title: 'Turm', cat: 'Sehen' }] } });
+  const [ada, bea] = setup.links.map((l) => l.token);
+  const bot = async (token) => (await call('/api/members', { method: 'POST', token, body: { name: 'Robo', role: 'assistant' } })).token;
+  const full = await bot(ada), light = await bot(bea);
+  const rpc = async (token, method, params) => (await call('/mcp', { method: 'POST', token, body: { jsonrpc: '2.0', id: 1, method, params } })).result;
+  const tool = async (token, name, args = {}) => { const r = await rpc(token, 'tools/call', { name, arguments: args }); return r.isError ? { error: r.content[0].text } : JSON.parse(r.content[0].text); };
+  const props = async (token) => (await rpc(token, 'tools/list')).tools.map((t) => JSON.stringify(t.inputSchema)).join();
+  assert.match(await props(full), /"tag"/); assert.doesNotMatch(await props(light), /"tag"|"abschnitt"/);
+
+  const rate = (id) => ({ bewertungen: [{ id, urteil: 'lohnt_sich', kurzinfo: 'Weiter Blick über den Fluss, abends am schönsten.' }] });
+  const turm = (await tool(light, 'reise_ansehen')).orte[0].id;
+  for (const [name, args] of [['ort_aendern', { id: turm, notiz: 'x' }], ['ort_entfernen', { id: turm }], ['orte_bewerten', rate(turm)]]) assert.match((await tool(light, name, args)).error, /selbst eingetragen/);
+  assert.match((await tool(light, 'orte_hinzufuegen', { orte: [{ name: 'Kiosk', tag: '2027-03-01' }] })).error, /Einplanen/);
+
+  const kiosk = (await tool(light, 'orte_hinzufuegen', { orte: [{ name: 'Kiosk' }, { name: 'Turm' }] }));
+  assert.deepEqual([kiosk.angelegt.length, kiosk.gab_es_schon.length], [1, 1]);
+  const { id } = kiosk.angelegt[0];
+  assert.ok((await tool(light, 'ort_aendern', { id, notiz: 'Nur bar' })).geaendert);
+  assert.ok((await tool(light, 'orte_bewerten', rate(id))).bewertet);
+  assert.match((await tool(light, 'ort_aendern', { id, tag: '2027-03-01' })).error, /Einplanen/);
+  assert.equal((await tool(light, 'reise_ansehen')).orte.find((o) => o.id === id).von_dir, true);
+
+  // Der Assistent der Reiseleitung darf weiter alles; Eingeplantes entfernt der Ideengeber nicht mehr
+  assert.ok((await tool(full, 'ort_aendern', { id, tag: '2027-03-01', abschnitt: 'abend' })).geaendert);
+  assert.match((await tool(light, 'ort_entfernen', { id })).error, /eingeplant/);
+  assert.ok((await tool(full, 'orte_bewerten', rate(turm))).bewertet);
+});

@@ -145,4 +145,6 @@ export const MIGRATIONS = [
     'CREATE TABLE IF NOT EXISTS nopes (place_id TEXT NOT NULL REFERENCES places(id) ON DELETE CASCADE, member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE, PRIMARY KEY (place_id, member_id))'],
   // 10: "Später" beim Abstimmen: gemerkt, zählt nicht als Stimme
   ['CREATE TABLE IF NOT EXISTS laters (place_id TEXT NOT NULL REFERENCES places(id) ON DELETE CASCADE, member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE, at INTEGER NOT NULL, PRIMARY KEY (place_id, member_id))'],
+  // 11: wem ein KI-Assistent gehört (leer: Reiseleitung)
+  ['ALTER TABLE members ADD COLUMN owner TEXT'],
 ];
