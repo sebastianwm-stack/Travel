@@ -1,7 +1,8 @@
 // Bottom-Sheets: Ort im Detail, neue Idee, Reisebegleiter, Tagesvorschlag, Einladungslink.
 import { esc, linkify, ICON, avatar, openSheet, closeSheet, toast, fmtChip, fmtShort, ago } from './ui.js';
 import { api, fileUrl } from './api.js';
-import { S, mutate, place, heartsOf, iHeart, commentsOf, member, me, trip, refresh, SLOTS, SLOT_LABEL, slotOf, localPlace, localHeart, matchPlaces, steps, myVote } from './state.js';
+import { S, mutate, place, heartsOf, iHeart, commentsOf, member, me, trip, refresh, SLOTS, SLOT_LABEL, slotOf, localPlace, localHeart, matchPlaces, steps, myVote, isLater } from './state.js';
+import { parseVote, LATER } from './votes.js';
 import { castVote, standBox } from './vote.js';
 import { sticker, avatars, routeUrl, register, photo, ownCredit, resolveImages, mapsUrl, blurbHTML, voteButtons } from './components.js';
 import { findImage } from './images.js';
@@ -124,7 +125,7 @@ export function openPlace(id) {
         <a class="btn" href="${routeUrl(p)}" target="_blank" rel="noopener">${ICON.route}Route</a>
         <a class="btn" href="${esc(gmaps)}" target="_blank" rel="noopener">${ICON.map}Maps</a>
       </div>
-      ${steps() ? `<h4>Abstimmen</h4>${voteButtons(p.id, myVote(p.id), '')}${standBox(p)}` : hs.length ? `<p class="who">${avatars(hs)} ${hs.map((m) => esc(m.name)).join(', ')} ${hs.length === 1 ? 'will' : 'wollen'} hin</p>` : ''}
+      ${steps() ? `<h4>Abstimmen</h4>${voteButtons(p.id, myVote(p.id), '', isLater(p.id))}${standBox(p)}` : hs.length ? `<p class="who">${avatars(hs)} ${hs.map((m) => esc(m.name)).join(', ')} ${hs.length === 1 ? 'will' : 'wollen'} hin</p>` : ''}
 
       <h4>Wann?</h4>
       <div class="chips wrap">
@@ -152,7 +153,7 @@ export function openPlace(id) {
         </form>
       </details>`, { tall: true, onClose: () => { current = null; } });
 
-    sheet.querySelectorAll('.vote').forEach((b) => b.addEventListener('click', () => { const v = Number(b.dataset.v); castVote(p.id, myVote(p.id) === v ? 0 : v).then((ok) => ok && draw()); }));
+    sheet.querySelectorAll('.vote').forEach((b) => b.addEventListener('click', () => { const v = parseVote(b.dataset.v); castVote(p.id, (v === LATER ? isLater(p.id) : myVote(p.id) === v) ? 0 : v).then((ok) => ok && draw()); }));
     sheet.querySelectorAll('[data-decide]').forEach((b) => b.addEventListener('click', () => { mutate(`/places/${p.id}`, { method: 'PATCH', body: { decision: b.dataset.decide || null } }, localPlace(p.id, { decision: b.dataset.decide || null })).catch((e) => toast(e.message)); draw(); }));
     sheet.querySelector('[data-h]')?.addEventListener('click', async () => {
       mutate(`/places/${p.id}/heart`, { method: 'POST' }, localHeart(p.id)).catch((e) => toast(e.message));

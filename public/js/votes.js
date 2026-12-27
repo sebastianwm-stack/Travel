@@ -2,6 +2,10 @@
 // Stimmen: 2 "Unbedingt" (davon hat jeder nur MUST_MAX), 1 "Wär schön", -1 "Ohne mich".
 export const MUST_MAX = 8;
 export const VOTES = { 2: 'Unbedingt', 1: 'Wär schön', '-1': 'Ohne mich' };
+// "Später" ist keine Stimme: Der Ort bleibt offen und kommt am Ende nochmal dran.
+export const LATER = 'spaeter';
+export const LATER_LABEL = 'Später';
+export const parseVote = (v) => (v === LATER ? v : Number(v));
 export const STAND = { ja: 'Machen wir', zeit: 'Wenn Zeit bleibt', reden: 'Reden wir drüber', getrennt: 'Machen wir getrennt', lassen: 'Lassen wir', offen: 'Noch offen' };
 
 // votes: Map Mitglied -> Stimme, ids: alle Mitreisenden, decision: was ihr beim Drüberreden entschieden habt

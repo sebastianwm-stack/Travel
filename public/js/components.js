@@ -1,8 +1,8 @@
 // Wiederverwendbare Bausteine: Kopf mit Skyline, Ortskarten, Tageschips, Sticker.
 import { esc, ICON, avatar, fmtChip } from './ui.js';
 import { CATS } from './themes.js';
-import { S, heartsOf, iHeart, commentsOf, trip, member, whenLabel, steps, myVote } from './state.js';
-import { VOTES } from './votes.js';
+import { S, heartsOf, iHeart, commentsOf, trip, member, whenLabel, steps, myVote, isLater } from './state.js';
+import { VOTES, LATER, LATER_LABEL } from './votes.js';
 import { themeFor, skylineSVG } from './themes.js';
 import { fileUrl } from './api.js';
 import { illusFor } from './illus.js';
@@ -110,11 +110,13 @@ export function blurbHTML(p, cls = '') {
   return `<p class="blurb ${cls}"><span class="vd vd-${v}">${VERDICT[v]}</span> ${esc(p.blurb)}</p>`;
 }
 
-export const VOTE_ICON = { 2: ICON.star, 1: ICON.heartFill, '-1': ICON.close, 0: ICON.heart };
-export const VOTE_CLS = { 2: 'must', 1: 'nice', '-1': 'no', 0: '' };
-// Die drei Knöpfe, überall gleich. act: Aktion beim Antippen
-export function voteButtons(id, mine, act = 'vote') {
-  return `<div class="votes" role="group" aria-label="Abstimmen">${[-1, 1, 2].map((v) => `<button class="vote ${VOTE_CLS[v]} ${mine === v ? 'on' : ''}" data-act="${act}" data-id="${id}" data-v="${v}" aria-pressed="${mine === v}">${VOTE_ICON[v]}<span>${VOTES[v]}</span></button>`).join('')}</div>`;
+export const VOTE_ICON = { 2: ICON.star, 1: ICON.heartFill, '-1': ICON.close, 0: ICON.heart, [LATER]: ICON.later };
+export const VOTE_CLS = { 2: 'must', 1: 'nice', '-1': 'no', 0: '', [LATER]: 'later' };
+const voteState = (id) => myVote(id) || (isLater(id) ? LATER : 0);
+export const laterButton = (id, on, act) => `<button class="vote later ${on ? 'on' : ''}" data-act="${act}" data-id="${id}" data-v="${LATER}" aria-pressed="${on}">${ICON.later}<span>${LATER_LABEL}</span></button>`;
+// Die Knöpfe zum Abstimmen, überall gleich. act: Aktion beim Antippen
+export function voteButtons(id, mine, act = 'vote', later = false) {
+  return `<div class="votes" role="group" aria-label="Abstimmen">${[-1, LATER, 1, 2].map((v) => (v === LATER ? laterButton(id, later, act) : `<button class="vote ${VOTE_CLS[v]} ${mine === v ? 'on' : ''}" data-act="${act}" data-id="${id}" data-v="${v}" aria-pressed="${mine === v}">${VOTE_ICON[v]}<span>${VOTES[v]}</span></button>`)).join('')}</div>`;
 }
 
 export function ideaCard(p) {
@@ -131,7 +133,7 @@ export function ideaCard(p) {
       ${blurbHTML(p, 'one')}
       <div class="ft">${avatars(hs)}${nc ? `<span class="cnt">${ICON.chat}${nc}</span>` : ''}</div>
     </div>
-    ${steps() ? `<button class="heart ${VOTE_CLS[myVote(p.id)]}" data-act="openPlace" data-id="${p.id}" aria-label="${VOTES[myVote(p.id)] || 'Noch nicht abgestimmt'}">${VOTE_ICON[myVote(p.id)]}</button></article>` : `<button class="heart ${mine ? 'on' : ''}" data-act="toggleHeart" data-id="${p.id}" aria-pressed="${mine}" aria-label="${mine ? 'Herz entfernen' : 'Herz geben'}">${mine ? ICON.heartFill : ICON.heart}<span>${hs.length || ''}</span></button>
+    ${steps() ? `<button class="heart ${VOTE_CLS[voteState(p.id)]}" data-act="openPlace" data-id="${p.id}" aria-label="${VOTES[myVote(p.id)] || (isLater(p.id) ? 'Für später gemerkt' : 'Noch nicht abgestimmt')}">${VOTE_ICON[voteState(p.id)]}</button></article>` : `<button class="heart ${mine ? 'on' : ''}" data-act="toggleHeart" data-id="${p.id}" aria-pressed="${mine}" aria-label="${mine ? 'Herz entfernen' : 'Herz geben'}">${mine ? ICON.heartFill : ICON.heart}<span>${hs.length || ''}</span></button>
   </article>`}`;
 }
 

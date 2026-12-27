@@ -3,7 +3,7 @@ import { api, cacheState } from './api.js';
 import { todayIn, daysBetween } from './ui.js';
 import { frameOf } from './frame.js';
 import { norm } from './geo.js';
-import { standOf, weightOf } from './votes.js';
+import { standOf, weightOf, LATER } from './votes.js';
 
 export const S = {
   data: null,        // Antwort von /api/trip
@@ -57,12 +57,15 @@ export const localHeart = (id) => (d) => {
   const me = d.me.id;
   const i = d.hearts.findIndex(([p, m]) => p === id && m === me);
   if (i >= 0) d.hearts.splice(i, 1); else d.hearts.push([id, me, 1]);
+  d.laters = (d.laters || []).filter((p) => p !== id);
 };
 export const localVote = (id, vote) => (d) => {
   const other = ([p, m]) => !(p === id && m === d.me.id);
   d.hearts = d.hearts.filter(other); d.nopes = (d.nopes || []).filter(other);
   if (vote > 0) d.hearts.push([id, d.me.id, vote]);
   if (vote < 0) d.nopes.push([id, d.me.id]);
+  d.laters = (d.laters || []).filter((p) => p !== id);
+  if (vote === LATER) d.laters.push(id);
   const p = d.places.find((x) => x.id === id); if (p) p.decision = null;
 };
 
@@ -115,6 +118,7 @@ export function votesOf(placeId) {
   for (const [p, m] of S.data.nopes || []) if (p === placeId) v.set(m, -1);
   return v;
 }
+export const isLater = (placeId) => (S.data.laters || []).includes(placeId);
 export const myVote = (placeId) => votesOf(placeId).get(S.data.me.id) || 0;
 const ids = () => S.data.members.map((m) => m.id);
 export const standFor = (p) => standOf(votesOf(p.id), ids(), p.decision);

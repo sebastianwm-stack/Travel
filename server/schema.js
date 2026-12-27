@@ -143,4 +143,6 @@ export const MIGRATIONS = [
   // 9: Abstimmung in drei Stufen (public/js/votes.js): Herz mit Stufe 1 oder 2, "Ohne mich" in nopes, Entscheidung nach dem Reden
   ["ALTER TABLE trips ADD COLUMN voting TEXT NOT NULL DEFAULT 'herz'", 'ALTER TABLE hearts ADD COLUMN level INTEGER NOT NULL DEFAULT 1', 'ALTER TABLE places ADD COLUMN decision TEXT',
     'CREATE TABLE IF NOT EXISTS nopes (place_id TEXT NOT NULL REFERENCES places(id) ON DELETE CASCADE, member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE, PRIMARY KEY (place_id, member_id))'],
+  // 10: "Später" beim Abstimmen: gemerkt, zählt nicht als Stimme
+  ['CREATE TABLE IF NOT EXISTS laters (place_id TEXT NOT NULL REFERENCES places(id) ON DELETE CASCADE, member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE, at INTEGER NOT NULL, PRIMARY KEY (place_id, member_id))'],
 ];

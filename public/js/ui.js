@@ -9,6 +9,7 @@ const P = (d, extra = '') => `<svg viewBox="0 0 24 24" fill="none" stroke="curre
 export const ICON = {
   today: P('<circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/>'),
   plan: P('<path d="M5 6h14M5 12h14M5 18h9"/>'),
+  later: P('<path d="M7 4h10v16l-5-4-5 4z"/>'),
   filter: P('<path d="M4 7h16M7 12h10M10 17h4"/>'),
   heart: P('<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>'),
   star: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="m12 3.6 2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg>',

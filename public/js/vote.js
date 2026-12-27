@@ -62,7 +62,7 @@ function row(p) {
     ${s === 'reden' ? `<div class="row-btns">${decideButtons((k) => `data-act="decide" data-id="${p.id}" data-d="${k}"`)}</div>` : ''}</article>`;
 }
 
-export function wirHTML(left) {
+export function wirHTML(left, later) {
   const mine = S.data.places.filter((p) => myVote(p.id));
   const by = {};
   for (const p of mine) (by[standFor(p)] ||= []).push(p);
@@ -71,9 +71,9 @@ export function wirHTML(left) {
   const wait = others().map((m) => [m, mine.filter((p) => !votesOf(p.id).has(m.id)).length]).filter(([, x]) => x);
   const sec = (k, hint) => (by[k] ? `<section class="block wir s-${k}"><div class="block-h"><h2>${STAND[k]}</h2><span class="cnt">${by[k].length}</span></div><p class="hint">${hint}</p>${by[k].map(row).join('')}</section>` : '');
   return `<div class="wir-top"><p><b>${n ? `${n} ${n === 1 ? 'Ort ist' : 'Orte sind'} entschieden.` : 'Noch ist nichts entschieden.'}</b>
-      ${left ? ` Du hast noch ${left} vor dir.` : ' Du bist durch.'}${wait.map(([m, x]) => ` ${esc(m.name)} fehlt noch bei ${x}, die du schon hast.`).join('')}</p>
+      ${left ? ` Du hast noch ${left} vor dir.` : later ? '' : ' Du bist durch.'}${later ? ` ${later} hast du dir für später gemerkt.` : ''}${wait.map(([m, x]) => ` ${esc(m.name)} fehlt noch bei ${x}, die du schon hast.`).join('')}</p>
       <p class="must-n">${ICON.star}<span>${mustList().length} von ${MUST_MAX} Unbedingt vergeben</span></p>
-      ${left ? '<button class="btn primary wide" data-act="ideasMode" data-m="swipen">Weiter abstimmen</button>' : ''}</div>
+      ${left || later ? '<button class="btn primary wide" data-act="ideasMode" data-m="swipen">Weiter abstimmen</button>' : ''}</div>
     ${sec('reden', 'Einer will unbedingt, einer nicht. Wie macht ihr es?')}
     ${sec('ja', 'Wird beim Planen zuerst verteilt.')}
     ${sec('zeit', 'Füllt die Lücken im Plan.')}

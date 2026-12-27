@@ -2,7 +2,7 @@
 // Die Karte ist echt: die Stimme zählt.
 import { esc, ICON, avatar, weekday, dayNum } from './ui.js';
 import { S, me, trip, mutate, heartsOf, steps } from './state.js';
-import { MUST_MAX } from './votes.js';
+import { MUST_MAX, parseVote } from './votes.js';
 import { photo, resolveImages, areaOf, actions, voteButtons } from './components.js';
 import { themeFor, skylineSVG, CATS } from './themes.js';
 import { deck } from './swipe.js';
@@ -112,7 +112,7 @@ function draw() {
   el.querySelectorAll('[data-tour-ring]').forEach((b) => b.addEventListener('click', () => { b.classList.add('pop'); setTimeout(next, 350); }));
   const card = el.querySelector('.swcard.demo');
   el.querySelectorAll('.vote').forEach((b) => b.addEventListener('click', () => {
-    const id = card.dataset.id, v = Number(b.dataset.v);
+    const id = card.dataset.id, v = parseVote(b.dataset.v);
     if (steps()) mutate(`/places/${id}/vote`, { method: 'POST', body: { vote: v } }).catch(() => {});
     else if (v > 0 && !heartsOf(id).some((m) => m.id === me().id)) mutate(`/places/${id}/heart`, { method: 'POST' }).catch(() => {});
     b.classList.add('on');

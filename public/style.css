@@ -402,19 +402,23 @@ details.edit .form { margin-top: 10px; }
 .sw-bar .link svg { width: 18px; height: 18px; }
 .sw-bar .link:disabled { opacity: .35; }
 /* Abstimmen: drei beschriftete Knöpfe */
-.votes { width: 100%; max-width: 380px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.votes { width: 100%; max-width: 380px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; }
+.votes.three { grid-template-columns: repeat(3, 1fr); }
+.votes.two .vote, .votes.three .vote { font-size: 14px; }
 .votes.two { grid-template-columns: 1fr 1fr; }
 /* immer ganz zu sehen, auch auf kleinen Bildschirmen */
 .sw-wrap .votes { position: sticky; bottom: calc(74px + env(safe-area-inset-bottom)); z-index: 5; }
-.vote { min-height: 66px; border-radius: 18px; background: var(--card); border: 2px solid var(--ink); box-shadow: 3px 3px 0 var(--ink); display: grid; justify-items: center; align-content: center; gap: 3px; font-weight: 800; font-size: 14px; color: var(--ink); touch-action: manipulation; }
+.vote { min-height: 66px; border-radius: 18px; background: var(--card); border: 2px solid var(--ink); box-shadow: 3px 3px 0 var(--ink); display: grid; justify-items: center; align-content: center; gap: 3px; padding: 0; font-weight: 800; font-size: 13px; letter-spacing: -.015em; color: var(--ink); touch-action: manipulation; }
 .vote svg { width: 24px; height: 24px; }
 .sw-wrap .vote.nice, .vote.nice.on { background: #FF8AD1; }
 .sw-wrap .vote.must, .vote.must.on { background: var(--lime); }
+.vote.later.on { background: var(--cobalt); color: #fff; }
 .vote.no.on { background: var(--ink); color: #fff; }
 .vote:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--ink); }
 .sheet .vote { min-height: 56px; }
 .heart.must { color: var(--ink); background: var(--lime); }
 .heart.nice { color: var(--ink); background: #FFD6EF; }
+.heart.later { color: #fff; background: var(--cobalt); }
 .heart.no { color: #fff; background: var(--mute); }
 .stand { background: var(--soft); border-radius: 14px; padding: 10px 12px; margin-top: 10px; display: grid; gap: 6px; justify-items: start; }
 .vls { display: flex; flex-wrap: wrap; gap: 4px 6px; }

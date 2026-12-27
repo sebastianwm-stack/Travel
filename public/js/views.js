@@ -7,7 +7,7 @@ import { saveOffline, offlineInfo, offlineSupported } from './offline.js';
 import { hero, stopCard, ideaCard, sticker, avatars, empty, register, photo, resolveImages, actions } from './components.js';
 import { showLink } from './sheets.js';
 import { storyRing, openStory } from './story.js';
-import { deck, swipeHTML, moveNopes } from './swipe.js';
+import { deck, laterList, swipeHTML, moveNopes } from './swipe.js';
 import { planUi } from './plan.js';
 import { applyFilter, listBase, filterButton, filterCount, filterText, openFilter, clearFilter } from './filter.js';
 import { CATS, THEMES } from './themes.js';
@@ -153,7 +153,7 @@ export function viewIdeas() {
   if (ui.ideasMode === 'wir' && !steps()) ui.ideasMode = 'alle';
   const seg = `<div class="seg" role="group" aria-label="Ansicht"><button class="${ui.ideasMode === 'swipen' ? 'on' : ''}" data-act="ideasMode" data-m="swipen">Abstimmen</button>${steps() ? `<button class="${ui.ideasMode === 'wir' ? 'on' : ''}" data-act="ideasMode" data-m="wir">Wir</button>` : ''}<button class="${ui.ideasMode === 'alle' ? 'on' : ''}" data-act="ideasMode" data-m="alle">Alle</button></div>`;
   const top = `<div class="top"><h1>Ideen</h1><div class="top-r">${steps() ? '' : seg}<button class="icon solid" data-act="addIdea" aria-label="Neue Idee">${ICON.plus}</button></div></div>${steps() ? `<div class="seg-row">${seg}</div>` : ''}`;
-  if (ui.ideasMode === 'wir') return `${top}<div class="page">${wirHTML(deck().length)}</div>`;
+  if (ui.ideasMode === 'wir') return `${top}<div class="page">${wirHTML(deck().length, laterList().length)}</div>`;
   if (ui.ideasMode === 'swipen') return `${top}<div class="page">${swipeHTML()}</div>`;
 
   const t = trip();

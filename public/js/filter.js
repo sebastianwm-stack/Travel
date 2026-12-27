@@ -1,7 +1,7 @@
 // Ein Filter für Liste und Karte: ein Knopf öffnet alle Möglichkeiten. Die Auswahl gilt in beiden Ansichten.
 // Innerhalb einer Gruppe reicht ein Treffer, zwischen den Gruppen müssen alle passen.
 import { esc, ICON, openSheet, closeSheet } from './ui.js';
-import { S, me, trip, steps, votesOf, myVote, standFor, heartsOf } from './state.js';
+import { S, me, trip, steps, votesOf, myVote, standFor, heartsOf, isLater } from './state.js';
 import { CATS, CAT_NAMES } from './themes.js';
 import { VERDICT } from './components.js';
 import { STAND, VOTES } from './votes.js';
@@ -17,6 +17,7 @@ const WAHL = {
   getrennt: [STAND.getrennt, (p) => decided(p, 'getrennt')],
   lassen: [STAND.lassen, (p) => decided(p, 'lassen')],
   ich: ['Du fehlst noch', (p) => !myVote(p.id)],
+  spaeter: ['Für später gemerkt', (p) => isLater(p.id)],
   warten: ['', (p) => myVote(p.id) && standFor(p) === 'offen'],
   must: [`Dein ${VOTES[2]}`, (p) => myVote(p.id) === 2],
 };
@@ -25,6 +26,7 @@ const decided = (p, s) => myVote(p.id) && standFor(p) === s;
 const HERZ = {
   meine: ['Will ich', (p) => heartsOf(p.id).some((m) => m.id === me().id)],
   alle: ['Wollen alle', (p) => heartsOf(p.id).length === S.data.members.length],
+  spaeter: ['Für später gemerkt', (p) => isLater(p.id)],
   keiner: ['Noch ohne Herz', (p) => !heartsOf(p.id).length],
 };
 const wahl = () => (steps() ? WAHL : HERZ);

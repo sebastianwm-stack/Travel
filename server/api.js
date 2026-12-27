@@ -12,7 +12,7 @@ import { syncTrip, resolveUrl, importList, parseList, listIdFromUrl } from './ma
 import { locatePlaces, needsLocate, regionOut, searchExact } from './geo.js';
 import { ask, askStream } from './ai.js';
 import { norm } from '../public/js/geo.js';
-import { MUST_MAX, weightOf } from '../public/js/votes.js';
+import { MUST_MAX, LATER, weightOf } from '../public/js/votes.js';
 import { briefingFor } from './briefing.js';
 import { validEndpoint, pushReady, pushToTrip, sendPushVerbose } from './push.js';
 
@@ -60,10 +60,11 @@ async function loadState(env, trip) {
     q('SELECT * FROM items WHERE trip_id = ? ORDER BY ord'),
     q('SELECT * FROM files WHERE trip_id = ?'),
     q('SELECT n.* FROM nopes n JOIN places p ON p.id = n.place_id WHERE p.trip_id = ?'),
+    q('SELECT l.* FROM laters l JOIN places p ON p.id = l.place_id WHERE p.trip_id = ? ORDER BY l.at'),
   ]);
-  const [members, places, hearts, comments, items, files, nopes] = res.map((r) => r.results || []);
+  const [members, places, hearts, comments, items, files, nopes, laters] = res.map((r) => r.results || []);
   const helpers = new Set(members.filter((m) => m.role === 'assistant').map((m) => m.id));
-  return { members: members.filter((m) => !helpers.has(m.id)), assistants: members.filter((m) => helpers.has(m.id)), places, hearts: hearts.filter((h) => !helpers.has(h.member_id)), nopes: nopes.filter((h) => !helpers.has(h.member_id)), comments, items, files };
+  return { members: members.filter((m) => !helpers.has(m.id)), assistants: members.filter((m) => helpers.has(m.id)), places, hearts: hearts.filter((h) => !helpers.has(h.member_id)), nopes: nopes.filter((h) => !helpers.has(h.member_id)), laters, comments, items, files };
 }
 
 function tripOut(trip) {
@@ -272,6 +273,7 @@ export async function handleApi(request, env, url, ctx) {
       places: s.places.map((p) => placeOut(p, Boolean(googleKey(env, trip)), s.assistants)),
       hearts: s.hearts.map((h) => [h.place_id, h.member_id, h.level]),
       nopes: s.nopes.map((h) => [h.place_id, h.member_id]),
+      laters: s.laters.filter((h) => h.member_id === me.id).map((h) => h.place_id), // geht nur einen selbst etwas an
       comments: s.comments.map((c) => ({ id: c.id, target: c.target, by: c.member_id, body: c.body, file: c.file_id, at: c.created_at, ai: s.assistants.find((a) => a.id === c.member_id)?.name })),
       items: s.items.map(itemOut),
       files: Object.fromEntries(s.files.map((f) => [f.id, { name: f.name, type: f.type, size: f.size, by: f.member_id }])),
@@ -400,15 +402,15 @@ export async function handleApi(request, env, url, ctx) {
     if (removed) return json({ hearted: false });
     const added = await env.DB.prepare('INSERT OR IGNORE INTO hearts (place_id, member_id) SELECT id, ? FROM places WHERE id = ? AND trip_id = ? RETURNING place_id').bind(me.id, m[1], trip.id).first();
     if (!added) return fail(404, 'Ort nicht gefunden.');
-    await env.DB.prepare('DELETE FROM nopes WHERE place_id = ? AND member_id = ?').bind(m[1], me.id).run();
+    await env.DB.batch(['nopes', 'laters'].map((t) => env.DB.prepare(`DELETE FROM ${t} WHERE place_id = ? AND member_id = ?`).bind(m[1], me.id)));
     return json({ hearted: true });
   }
 
-  // --- Abstimmung in drei Stufen: 2 Unbedingt, 1 Wär schön, -1 Ohne mich, 0 zurücknehmen ---
+  // --- Abstimmung in drei Stufen: 2 Unbedingt, 1 Wär schön, -1 Ohne mich, 0 zurücknehmen, LATER nur merken ---
   if ((m = path.match(/^\/places\/([a-z0-9]+)\/vote$/)) && method === 'POST') {
     if (me.role === 'assistant') return fail(403, 'Abstimmen können nur Mitreisende.');
     const { vote } = await body(request);
-    if (![2, 1, 0, -1].includes(vote)) return fail(400, 'Diese Stimme gibt es nicht.');
+    if (![2, 1, 0, -1, LATER].includes(vote)) return fail(400, 'Diese Stimme gibt es nicht.');
     const p = await env.DB.prepare('SELECT id FROM places WHERE id = ? AND trip_id = ? AND deleted = 0').bind(m[1], trip.id).first();
     if (!p) return fail(404, 'Ort nicht gefunden.');
     if (vote === 2) {
@@ -419,8 +421,10 @@ export async function handleApi(request, env, url, ctx) {
     await env.DB.batch([
       run('DELETE FROM hearts WHERE place_id = ? AND member_id = ?', p.id, me.id),
       run('DELETE FROM nopes WHERE place_id = ? AND member_id = ?', p.id, me.id),
+      run('DELETE FROM laters WHERE place_id = ? AND member_id = ?', p.id, me.id),
       ...(vote > 0 ? [run('INSERT INTO hearts (place_id, member_id, level) VALUES (?, ?, ?)', p.id, me.id, vote)] : []),
       ...(vote < 0 ? [run('INSERT INTO nopes (place_id, member_id) VALUES (?, ?)', p.id, me.id)] : []),
+      ...(vote === LATER ? [run('INSERT INTO laters (place_id, member_id, at) VALUES (?, ?, ?)', p.id, me.id, Date.now())] : []),
       run('UPDATE places SET decision = NULL WHERE id = ?', p.id), // neue Stimme, neu entscheiden
     ]);
     return json({ ok: true });

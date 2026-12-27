@@ -787,6 +787,15 @@ test('Abstimmung in drei Stufen: Ergebnis, Grenze, Entscheidung und Vorschläge'
   await call(`/api/places/${ids[1]}/heart`, { method: 'POST', token: bea });
   assert.equal((await state()).nopes.length, 1);
 
+  // "Später": keine Stimme, nur für einen selbst sichtbar, zuletzt Gemerktes hinten, eine Stimme räumt es weg
+  for (const i of [3, 4, 3]) assert.equal((await vote(bea, i, 'spaeter')).status, 200);
+  assert.deepEqual((await call('/api/trip', { token: bea })).laters.sort(), [ids[3], ids[4]].sort());
+  s = await state();
+  assert.deepEqual([s.laters, s.hearts.some(([p, m]) => p === ids[3] && m !== s.me.id)], [[], false]);
+  await vote(bea, 3, 1);
+  await call(`/api/places/${ids[4]}/heart`, { method: 'POST', token: bea });
+  assert.deepEqual((await call('/api/trip', { token: bea })).laters, []);
+
   const { token } = await call('/api/members', { method: 'POST', token: ada, body: { name: 'Robo', role: 'assistant' } });
   const r = await call('/mcp', { method: 'POST', token, body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'reise_ansehen', arguments: {} } } });
   const o = JSON.parse(r.result.content[0].text).orte.find((x) => x.id === ids[0]);
