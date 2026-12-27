@@ -143,7 +143,9 @@ export function netGeo(net) {
   const at = (i) => [net.stations[i][2] / 1e5, net.stations[i][1] / 1e5];
   const pairs = new Map(), used = new Map();
   for (let i = 0; i < net.edges.length; i += 4) {
-    const [a, b, r] = net.edges.slice(i, i + 3), k = a < b ? `${a}|${b}` : `${b}|${a}`;
+    const [a, b, r] = net.edges.slice(i, i + 3);
+    if (net.routes[r][4]) continue; // Busse würden die Karte zudecken
+    const k = a < b ? `${a}|${b}` : `${b}|${a}`;
     pairs.set(k, [...(pairs.get(k) || []), r]);
     for (const s of [a, b]) used.set(s, (used.get(s) || new Set()).add(r));
   }

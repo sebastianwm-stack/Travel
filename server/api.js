@@ -5,7 +5,7 @@ import { validCat, guessCat } from './cats.js';
 import { suggestPlan, draftPlan, SLOTS } from './plan.js';
 import { routerFor, ttOf } from '../public/js/transit/index.js';
 import { makeRouter } from '../public/js/transit/router.js';
-import { checkNet } from '../public/js/transit/osm.js';
+import { checkNet, withoutRoad } from '../public/js/transit/osm.js';
 import { frameOf } from '../public/js/frame.js';
 import { weatherFor, wetDays, weatherLoc } from './weather.js';
 import { writeBlurbs, cleanBlurb } from './blurbs.js';
@@ -487,7 +487,7 @@ export async function handleApi(request, env, url, ctx) {
   // --- Streckennetz: baut ein Handy aus OpenStreetMap (public/js/transit/auto.js), hier liegt es für alle ---
   if (path === '/transit' && method === 'GET') return json({ net: await savedNet(env, trip) });
   if (path === '/transit' && method === 'PUT') {
-    if (Number(request.headers.get('content-length') || 0) > 1e6) return fail(413, 'Das Netz ist zu groß.');
+    if (Number(request.headers.get('content-length') || 0) > 1.8e6) return fail(413, 'Das Netz ist zu groß.');
     const net = checkNet(await body(request));
     if (!net) return fail(400, 'Das Netz ist unvollständig.');
     await env.DB.prepare('INSERT INTO nets (trip_id, net, at) VALUES (?, ?, ?) ON CONFLICT(trip_id) DO UPDATE SET net = excluded.net, at = excluded.at').bind(trip.id, JSON.stringify(net), now).run();
@@ -510,7 +510,7 @@ export async function handleApi(request, env, url, ctx) {
     const days = daysOf(trip);
     const b = await body(request);
     const home = safeJSON(trip.hotel || 'null', null);
-    const [router, wx] = await Promise.all([routerFor([home, ...s.places]).then(async (r) => { const n = r ? null : await savedNet(env, trip).catch(() => null); return r || (n?.edges?.length ? makeRouter(n) : null); }), within(weatherFor(env, trip, weatherLoc(trip, s.places)).catch(() => ({})), 1500, {})]);
+    const [router, wx] = await Promise.all([routerFor([home, ...s.places]).then(async (r) => { const n = r ? null : await savedNet(env, trip).catch(() => null); const rail = n && withoutRoad(n); return r || (rail?.edges.length ? makeRouter(rail) : null); }), within(weatherFor(env, trip, weatherLoc(trip, s.places)).catch(() => ({})), 1500, {})]);
     const frame = frameOf(trip, s.items.map(itemOut));
     const draft = draftPlan(places.map((p) => ({ ...p, hearts: hc.get(p.id) || 0, g: trip.gkey ? safeJSON(p.ginfo || 'null', null) : null })), days, { start: trip.start, end: trip.end, home, tt: ttOf(router), frame, wet: wetDays(wx) });
     if (Array.isArray(b.days)) for (const d of Object.keys(draft)) if (!b.days.includes(d)) delete draft[d];

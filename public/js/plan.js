@@ -9,6 +9,8 @@ import { thread, mountThread, openPlace, keepOpen } from './sheets.js';
 import { loadMapLib, baseMap, addPin, addRoute, addHome, hasCoords, declutter, hotspot, NEAR, showNet } from './map.js';
 import { filterButton, applyFilter } from './filter.js';
 import { tripRouter } from './transit/auto.js';
+import { londonWays } from './transit/tfl.js';
+import { km } from './transit/router.js';
 import { daySlots } from './frame.js';
 import { reasonFor } from './timing.js';
 import { standTag } from './vote.js';
@@ -151,23 +153,34 @@ function ensureRouter() {
   const mine = router = { key, r: null, loading: null };
   mine.loading = tripRouter(t, points).catch(() => null).then((r) => {
     mine.r = r;
+    if (r?.name === 'London') mine.live = londonWays(t.id, r.net, () => { if (router === mine && planUi.mode === 'ablauf') window.dispatchEvent(new Event('rb:render')); });
     if (r && router === mine && planUi.mode === 'ablauf') window.dispatchEvent(new Event('rb:render'));
     return r;
   });
   return mine.loading;
 }
 const WALK_IC = I('<circle cx="13" cy="4" r="2"/><path d="m9 21 2-6 3 3v3M10 12l1-4 3 2 3 1M11 8l-3 2-1 4"/>');
+const BUS_IC = I('<rect x="4" y="4" width="16" height="14" rx="3"/><path d="M4 12h16M7 18v2.500M17 18v2.500M2 8v3M22 8v3"/><circle cx="8" cy="15" r=".6"/><circle cx="16" cy="15" r=".6"/>');
 const TRAIN_IC = I('<rect x="5" y="3" width="14" height="14" rx="4"/><path d="M5 11h14M8 21l2-4M16 21l-2-4"/><circle cx="9" cy="14" r=".6"/><circle cx="15" cy="14" r=".6"/>');
+// Echte Verbindung (transit/tfl.js) statt der gerechneten; Laufen bleibt die Wahl, wenn es kaum länger dauert
+function withLive(r, live, a, b) {
+  const far = km(a, b), walk = r?.walk || (far < 4 ? { min: Math.max(1, Math.round(far * 12.5)) } : null);
+  if (live.min === null) return r || walk && { min: walk.min, mode: 'walk', lines: [], walk };
+  const mode = walk && walk.min <= 30 && walk.min <= live.min + 4 ? 'walk' : 'transit';
+  return { min: mode === 'walk' ? walk.min : live.min, mode, walk, transit: live };
+}
 // Weg zwischen zwei Stopps: empfohlene Art zuerst, bei Wegen bis 35 Min. zu Fuß auch die andere Möglichkeit
-function leg(a, b, d, sug = false) {
+function leg(a, b, d, slot, sug = false) {
   if (!router.r || !a || !b || !hasCoords(a) || !hasCoords(b)) return '';
-  const r = router.r.trip(a, b, { date: d });
+  let r = router.r.trip(a, b, { date: d });
+  const live = router.live?.(a, b, d, slot);
+  if (live) r = withLive(r, live, a, b);
   if (!r) return '';
   const about = router.r.approx ? 'ca. ' : '';
   const url = (mode) => `https://www.google.com/maps/dir/?api=1&origin=${a.lat},${a.lng}&destination=${b.lat},${b.lng}&travelmode=${mode}`;
   const walkOpt = r.walk ? `<a class="leg-o" href="${url('walking')}" target="_blank" rel="noopener" data-stop aria-label="${r.walk.min} Minuten zu Fuß">${WALK_IC}<span>${r.walk.min} Min. zu Fuß</span></a>` : '';
   const t = r.transit;
-  const trainOpt = t ? `<a class="leg-o" href="${url('transit')}" target="_blank" rel="noopener" data-stop aria-label="${t.min} Minuten mit Linie ${t.lines.map((l) => l.name).join(', ')} ab ${esc(t.from)}">${TRAIN_IC}<span>${about}${t.min} Min. ${t.lines.map((l) => `<i class="ln" style="background:${l.color};color:${l.text}">${esc(l.name)}</i>`).join('')}${r.mode === 'transit' ? `<small>ab ${esc(t.from)}</small>` : ''}</span></a>` : '';
+  const trainOpt = t ? `<a class="leg-o" href="${url('transit')}" target="_blank" rel="noopener" data-stop aria-label="${t.min} Minuten mit ${esc(t.lines.map((l) => l.name).join(', '))} ab ${esc(t.from)}">${t.lines.every((l) => /^Bus /.test(l.name)) ? BUS_IC : TRAIN_IC}<span>${about}${t.min} Min. ${t.lines.map((l) => `<i class="ln" style="background:${l.color};color:${l.text}">${esc(l.name)}</i>`).join('')}${r.mode === 'transit' ? `<small>ab ${esc(t.from)}</small>` : ''}</span></a>` : '';
   // die andere Möglichkeit nur, wenn sie eine echte Wahl ist (Bahn kaum langsamer, Laufweg nicht zu lang)
   const showOther = r.mode === 'walk' ? t && r.walk.min >= 10 && t.min <= r.walk.min + 5 : r.walk && r.walk.min <= 35;
   const first = r.mode === 'walk' ? walkOpt : trainOpt;
@@ -190,7 +203,7 @@ function rowCard(p) {
 // Woher die Fahrzeiten kommen (die Quellen möchten genannt werden)
 function netSource() {
   if (!router.r) return '';
-  const src = { 'TfL Open Data': 'Fahrzeiten: Powered by TfL Open Data', 'MTA GTFS': 'Fahrzeiten: Fahrplan der MTA', OpenStreetMap: 'Bahnlinien: © OpenStreetMap-Mitwirkende. Fahrzeiten geschätzt.' }[router.r.source];
+  const src = { 'TfL Open Data': 'Bus und Bahn: Powered by TfL Open Data', 'MTA GTFS': 'Fahrzeiten: Fahrplan der MTA', OpenStreetMap: 'Linien: © OpenStreetMap-Mitwirkende. Fahrzeiten geschätzt.' }[router.r.source];
   return src ? `<p class="net-src">${src}</p>` : '';
 }
 
@@ -204,7 +217,7 @@ function ablauf(d) {
   const leave = d === t.end ? fr.leave : null;
   // Route des Tages: Unterkunft → Stopps und Vorschläge → Unterkunft
   let last = t.hotel && (d !== t.start || arrive) ? t.hotel : null;
-  const step = (p, sug) => { const h = leg(last, p, d, sug); if (hasCoords(p)) last = p; return h; };
+  const step = (p, sug, slot = slotOf(p)) => { const h = leg(last, p, d, slot, sug); if (hasCoords(p)) last = p; return h; };
   const loose = stops.filter((p) => !slotOf(p));
   let anySug = false;
   const sections = daySlotsOf(d).map((slot) => {
@@ -215,7 +228,7 @@ function ablauf(d) {
       if (sg) {
         anySug = true;
         const hs = heartsOf(sg.p.id), why = reasonFor(sg.p, d, slot), tag = standTag(sg.p);
-        body = step(sg.p, true) + `<div class="sugcard">
+        body = step(sg.p, true, slot) + `<div class="sugcard">
           <div class="sc-ph" data-act="openPlace" data-id="${sg.p.id}">${photo(sg.p)}</div>
           <div class="sc-main"><small>Vorschlag${tag}</small><b data-act="openPlace" data-id="${sg.p.id}">${esc(sg.p.title)}</b>
             <span class="ar">${esc([areaOf(sg.p), hs.length ? `${hs.map((m) => m.name).join(', ')} ${hs.length === 1 ? 'will' : 'wollen'} hin` : ''].filter(Boolean).join(' · '))}</span>${why ? `<span class="sc-why">${esc(why)}</span>` : ''}
@@ -230,7 +243,7 @@ function ablauf(d) {
     return `<section class="slot ${here.length ? 'filled' : ''}" data-slot="${slot}" data-day="${d}"><div class="slot-h"><span class="slot-ic" aria-hidden="true">${SLOT_IC[slot]}</span><h3>${SLOT_LABEL[slot]}</h3>
       <button class="slot-add" data-act="addIdea" data-day="${d}" data-slot="${slot}" aria-label="Ort für ${SLOT_LABEL[slot]} hinzufügen">${ICON.plus}</button></div>${body}</section>`;
   }).join('');
-  const back = t.hotel ? leg(last, t.hotel, d) : '';
+  const back = t.hotel ? leg(last, t.hotel, d, leave ? 'nachmittag' : 'zurueck') : '';
   const isAdmin = S.data.me.role === 'admin';
   const missing = (what) => `<p class="hint">${what} ${isAdmin ? '<a href="#/infos">Unter Infos die Flugzeiten eintragen</a>, dann plant die App das genau.' : 'Sobald die Flugzeiten unter Infos stehen, plant die App das genau.'}</p>`;
   const wi = weatherInfo(d);

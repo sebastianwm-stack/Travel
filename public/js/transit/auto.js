@@ -29,7 +29,7 @@ export async function tripRouter(trip, points) {
   write(tried, Date.now());
   for (const url of SERVERS) {
     try {
-      const r = await fetch(url, { method: 'POST', body: new URLSearchParams({ data: queryFor(area) }), referrerPolicy: 'origin', signal: AbortSignal.timeout(70e3) });
+      const r = await fetch(url, { method: 'POST', body: new URLSearchParams({ data: queryFor(area) }), referrerPolicy: 'origin', signal: AbortSignal.timeout(100e3) });
       if (!r.ok) continue;
       const osm = await r.json();
       if (osm.remark && !osm.elements?.length) continue; // Dienst hat abgebrochen

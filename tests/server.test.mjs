@@ -938,7 +938,7 @@ test('London-Router: Zeiten nah am TfL-Routenplaner', async () => {
 });
 
 test('Bahnnetz aus OpenStreetMap: bauen, prüfen, für die Reise speichern', async () => {
-  const { buildNet, checkNet, areaOf, waitOf, queryFor } = await import('../public/js/transit/osm.js');
+  const { buildNet, checkNet, withoutRoad, areaOf, waitOf, queryFor } = await import('../public/js/transit/osm.js');
   const { makeRouter } = await import('../public/js/transit/router.js');
   const { netGeo } = await import('../public/js/map.js');
   const box = areaOf([{ lat: 60.17, lng: 24.94 }, { lat: 60.2, lng: 24.9 }, { lat: 40, lng: 2 }]);
@@ -961,6 +961,13 @@ test('Bahnnetz aus OpenStreetMap: bauen, prüfen, für die Reise speichern', asy
   assert.deepEqual(t.transit.lines.map((l) => l.name), ['M1', '7']);
   assert.equal(netGeo(net).lines.features.length, 4);
 
+  // Busse: oft nur mit "platform" erfasst. In der Vorplanung und auf der Karte bleiben sie außen vor.
+  const bus = rel({ route: 'bus', ref: '24' }, [13, 5]); bus.members.forEach((m) => { if (m.type === 'node') m.role = 'platform'; });
+  const all = buildNet({ elements: [...osm.elements, bus, rel({ route: 'ferry', name: 'Fähre Insel' }, [1, 5])] }, box);
+  assert.deepEqual(all.routes.map((r) => [r[0], r[4]]), [['M1', 0], ['7', 0], ['Fähre Insel', 0], ['Bus 24', 1]]);
+  assert.deepEqual([all.edges.length / 4, withoutRoad(all).edges.length / 4, netGeo(all).lines.features.length], [6, 5, 5]);
+  assert.equal(checkNet(all).routes[3][4], 1);
+
   assert.ok(checkNet(net));
   const bad = (f) => { const n = structuredClone(net); f(n); assert.equal(checkNet(n), null); };
   bad((n) => { n.routes[0][1] = 'red;background:url(x)'; }); bad((n) => { n.edges[0] = 99; }); bad((n) => { n.stations[0][1] = 'x'; }); bad((n) => { delete n.box; });
@@ -973,4 +980,21 @@ test('Bahnnetz aus OpenStreetMap: bauen, prüfen, für die Reise speichern', asy
   assert.equal((await call('/api/transit', { method: 'PUT', token, body: net })).status, 200);
   assert.deepEqual((await call('/api/transit', { token })).net.edges, net.edges);
   assert.ok((await call('/api/plan/draft', { method: 'POST', token, body: {} })).draft);
+});
+
+test('London: Verbindung aus der Antwort des TfL-Planers, Fahrplantag für ferne Reisen', async () => {
+  const { pickJourney, timetableDay } = await import('../public/js/transit/tfl.js');
+  const leg = (mode, name, from, to) => ({ mode: { name: mode }, routeOptions: name ? [{ name }] : [], departurePoint: { commonName: from }, arrivalPoint: { commonName: to } });
+  const far = { duration: 63, legs: [leg('walking'), leg('tube', 'Victoria', "King's Cross St. Pancras Underground Station", 'Euston Underground Station'), leg('national-rail', 'West Midlands Trains', 'London Euston Rail Station', 'Watford Junction Rail Station'), leg('bus', '20', 'Watford Junction Station', 'Leavesden, Ashfields')] };
+  assert.deepEqual(pickJourney({ journeys: [far] }, { Victoria: ['#0098D4', '#FFFFFF'] }), { min: 63, from: "King's Cross St. Pancras", to: 'Leavesden, Ashfields',
+    lines: [{ name: 'Victoria', color: '#0098D4', text: '#FFFFFF' }, { name: 'West Midlands Trains', color: '#1D3C6E', text: '#FFFFFF' }, { name: 'Bus 20', color: '#DC241F', text: '#FFFFFF' }] });
+  // drei Minuten länger, dafür ohne Umsteigen
+  const boat = { duration: 34, legs: [leg('river-bus', 'Boat RB6', 'Tower Pier', 'Greenwich Pier')] }, dlr = { duration: 31, legs: [leg('dlr', 'DLR', 'A', 'B'), leg('bus', '188', 'B', 'C')] };
+  assert.deepEqual(pickJourney({ journeys: [dlr, boat] }).lines.map((l) => l.name), ['Boot RB6']);
+  assert.deepEqual(pickJourney({ journeys: [{ duration: 9, legs: [leg('walking')] }] }), { min: null });
+
+  const now = Date.parse('2026-12-27T10:00:00Z');
+  assert.equal(timetableDay('2027-01-05', now), '2027-01-05');
+  const d = timetableDay('2027-05-28', now); // Freitag, nicht Neujahr
+  assert.deepEqual([new Date(d).getUTCDay(), d], [5, '2027-01-08']);
 });

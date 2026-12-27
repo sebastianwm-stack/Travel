@@ -1,12 +1,15 @@
-// Baut aus OpenStreetMap-Daten (Overpass) das Streckennetz einer Stadt: U-Bahn, S-Bahn, Zug, Straßenbahn.
+// Baut aus OpenStreetMap-Daten (Overpass) das Netz einer Stadt: alles, was fährt, von der U-Bahn bis zu Bus und Fähre.
 // Gleiches Format wie nyc.js und lon.js. OSM kennt Linien und Halte, aber keine Fahrpläne: Zeiten sind
 // aus Entfernung und üblichem Tempo geschätzt (net.approx), die App schreibt deshalb "ca." davor.
 const MODES = { // m/s zwischen den Halten, Halt in Sekunden, Wartezeit in Sekunden ohne Taktangabe
   subway: [11.5, 40, 180], light_rail: [11.5, 40, 300], monorail: [10, 40, 240], train: [16, 55, 600], tram: [6.5, 25, 300],
+  funicular: [4, 40, 300], ferry: [6, 90, 900], bus: [5.5, 20, 420], trolleybus: [5.5, 20, 360],
 };
-const COLOR = { subway: '#2F4BFF', light_rail: '#2E7D4F', monorail: '#7A4BD0', train: '#4A4A4A', tram: '#C0392B' };
+const ROAD = ['bus', 'trolleybus'], RAIL = Object.keys(MODES).filter((m) => !ROAD.includes(m));
+const PREFIX = { bus: 'Bus', trolleybus: 'Bus', ferry: 'Fähre' };
+const COLOR = { subway: '#2F4BFF', light_rail: '#2E7D4F', monorail: '#7A4BD0', train: '#4A4A4A', tram: '#C0392B', funicular: '#8A5A2B', ferry: '#0072BC', bus: '#B3261E', trolleybus: '#B3261E' };
 const WALK = [180, 90, 180]; // Weg zum Bahnsteig, hinaus, beim Umsteigen (Sekunden)
-const MAX_ROUTES = 160, MAX_STATIONS = 1800;
+const MAX_ROUTES = 500, MAX_STATIONS = 7000; // der Router verträgt höchstens 512 Linien
 
 const inBox = (b, p) => p.lat >= b.s && p.lat <= b.n && p.lon >= b.w && p.lon <= b.e;
 const meters = (a, b) => Math.hypot((a.lat - b.lat) * 111200, (a.lon - b.lon) * 111200 * Math.cos((a.lat * Math.PI) / 180));
@@ -22,7 +25,12 @@ export function areaOf(points) {
   const dy = reach('lat', 1), dx = reach('lng', f), down = (x) => Math.floor(x * 20) / 20, up = (x) => Math.ceil(x * 20) / 20;
   return { s: down(lat - dy), w: down(lng - dx), n: up(lat + dy), e: up(lng + dx) };
 }
-export const queryFor = (b) => `[out:json][timeout:60];relation[type=route][route~"^(${Object.keys(MODES).join('|')})$"](${b.s},${b.w},${b.n},${b.e})->.r;.r out body;node(r.r:"stop","stop_entry_only","stop_exit_only")(${b.s},${b.w},${b.n},${b.e});out body;`;
+// Bahn und Fähre im ganzen Gebiet, Busse nur in der Mitte (dort liegen die Orte, und es sind sehr viele). Eine Anfrage.
+export function queryFor(b) {
+  const all = `(${b.s},${b.w},${b.n},${b.e})`, y = (b.s + b.n) / 2, x = (b.w + b.e) / 2, dy = Math.min(0.09, (b.n - b.s) / 2), dx = Math.min(0.09 / Math.max(0.2, Math.cos((y * Math.PI) / 180)), (b.e - b.w) / 2);
+  const mid = `(${[y - dy, x - dx, y + dy, x + dx].map((v) => v.toFixed(3))})`, of = (m) => `relation[type=route][route~"^(${m.join('|')})$"]`;
+  return `[out:json][timeout:90];(${of(RAIL)}${all};${of(ROAD)}${mid};)->.r;.r out body;node(r.r:"stop","stop_entry_only","stop_exit_only","platform","platform_entry_only","platform_exit_only")${all};out body;`;
+}
 
 // Takt aus "10", "00:10" oder "00:10:00" → halbe Taktzeit in Sekunden
 export function waitOf(interval, fallback) {
@@ -51,20 +59,21 @@ export function buildNet(osm, box, name = '') {
   };
   const routes = [], routeOf = new Map(), ride = new Map();
   // Nahverkehr zuerst, damit bei sehr großen Netzen eher der Fernzug wegfällt
-  const order = ['subway', 'light_rail', 'monorail', 'tram', 'train'];
-  const rels = els.filter((e) => e.type === 'relation' && MODES[e.tags?.route] && !/long_distance|high_speed|night|tourism|car/.test(`${e.tags.service || ''} ${e.tags.usage || ''}`))
+  const order = ['subway', 'light_rail', 'monorail', 'tram', 'funicular', 'train', 'ferry', 'trolleybus', 'bus'];
+  const rels = els.filter((e) => e.type === 'relation' && MODES[e.tags?.route] && !/long_distance|high_speed|night|tourism|car|school/.test(`${e.tags.service || ''} ${e.tags.usage || ''}`))
     .sort((a, b) => order.indexOf(a.tags.route) - order.indexOf(b.tags.route));
   for (const e of rels) {
-    const t = e.tags, [speed, dwell, wait] = MODES[t.route], label = labelOf(t);
-    const stops = (e.members || []).filter((m) => m.type === 'node' && /^stop/.test(m.role || '')).map((m) => nodes.get(m.ref) || null);
-    if (!label || stops.filter(Boolean).length < 2) continue;
+    const t = e.tags, [speed, dwell, wait] = MODES[t.route], label = [PREFIX[t.route], labelOf(t)].filter(Boolean).join(' ').replace(/^(Bus|Fähre) \1\b/i, '$1');
+    const at = (role) => (e.members || []).filter((m) => m.type === 'node' && role.test(m.role || '')).map((m) => nodes.get(m.ref) || null);
+    let stops = at(/^stop/); if (stops.length < 2) stops = at(/^platform/); // Busse haben oft nur die Haltestelle am Straßenrand
+    if (!labelOf(t) || stops.filter(Boolean).length < 2) continue;
     const key = `${t.route}|${label}`;
     let r = routeOf.get(key);
     if (r === undefined) {
       if (routes.length >= MAX_ROUTES) continue;
       r = routes.length; routeOf.set(key, r);
       const own = /^#[0-9a-f]{6}$/i.test(t.colour || '') ? t.colour.toUpperCase() : null;
-      routes.push({ label, own, base: COLOR[t.route], wait: waitOf(t.interval, wait) });
+      routes.push({ label, road: ROAD.includes(t.route), own, base: COLOR[t.route], wait: waitOf(t.interval, wait) });
     }
     if (!routes[r].own && /^#[0-9a-f]{6}$/i.test(t.colour || '')) routes[r].own = t.colour.toUpperCase();
     routes[r].wait = Math.min(routes[r].wait, waitOf(t.interval, wait));
@@ -86,14 +95,21 @@ export function buildNet(osm, box, name = '') {
   for (let i = 0; i < stations.length; i++) for (let j = i + 1; j < stations.length; j++) {
     if (Math.abs(stations[i].lat - stations[j].lat) > 0.003) continue;
     const m = meters(stations[i], stations[j]);
-    if (m < 300) xfers.push(i, j, Math.round(100 + m * 0.8));
+    if (m < 250) xfers.push(i, j, Math.round(100 + m * 0.8));
   }
   return {
     name, source: 'OpenStreetMap', approx: true, box, walk: WALK,
     stations: stations.map((s) => [(s.name || 'Haltestelle').slice(0, 60), Math.round(s.lat * 1e5), Math.round(s.lon * 1e5)]),
-    routes: routes.map((r) => { const c = r.own || r.base; return [r.label, c, textOn(c), [r.wait, r.wait, r.wait]]; }),
+    routes: routes.map((r) => { const c = r.own || r.base; return [r.label, c, textOn(c), [r.wait, r.wait, r.wait], r.road ? 1 : 0]; }),
     edges, xfers,
   };
+}
+
+// Nur Bahn und Fähre: reicht für Vorplanung und Karte, mit allen Bussen wäre beides zu langsam und zu voll
+export function withoutRoad(net) {
+  if (!net.routes.some((r) => r[4])) return net;
+  const edges = []; for (let i = 0; i < net.edges.length; i += 4) if (!net.routes[net.edges[i + 2]][4]) edges.push(...net.edges.slice(i, i + 4));
+  return { ...net, edges };
 }
 
 // Prüft ein Netz, das ein Handy hochlädt: nur Zahlen, kurze Namen, echte Farben, alles in den Grenzen
@@ -101,10 +117,10 @@ export function checkNet(n) {
   const int = (x, max) => Number.isInteger(x) && x >= 0 && x < max, hex = (c) => /^#[0-9A-F]{6}$/i.test(c || '');
   const S = n?.stations, R = n?.routes, b = n?.box;
   if (!b || ![b.s, b.w, b.n, b.e].every(Number.isFinite) || b.n - b.s > 1 || b.e - b.w > 3 || b.n <= b.s || b.e <= b.w) return null;
-  if (![S, R, n.edges, n.xfers].every(Array.isArray) || S.length > MAX_STATIONS || R.length > MAX_ROUTES || n.edges.length > 60000 || n.xfers.length > 60000 || n.edges.length % 4 || n.xfers.length % 3) return null;
+  if (![S, R, n.edges, n.xfers].every(Array.isArray) || S.length > MAX_STATIONS || R.length > MAX_ROUTES || n.edges.length > 120000 || n.xfers.length > 120000 || n.edges.length % 4 || n.xfers.length % 3) return null;
   if (!S.every((s) => Array.isArray(s) && typeof s[0] === 'string' && s[0].length <= 60 && Number.isInteger(s[1]) && Number.isInteger(s[2]) && Math.abs(s[1]) <= 9e6 && Math.abs(s[2]) <= 18e6)) return null;
   if (!R.every((r) => Array.isArray(r) && typeof r[0] === 'string' && r[0].length <= 20 && hex(r[1]) && hex(r[2]) && Array.isArray(r[3]) && r[3].length === 3 && r[3].every((w) => int(w, 3601)))) return null;
   for (let i = 0; i < n.edges.length; i += 4) if (!int(n.edges[i], S.length) || !int(n.edges[i + 1], S.length) || !int(n.edges[i + 2], R.length) || !int(n.edges[i + 3], 20000)) return null;
   for (let i = 0; i < n.xfers.length; i += 3) if (!int(n.xfers[i], S.length) || !int(n.xfers[i + 1], S.length) || !int(n.xfers[i + 2], 3600)) return null;
-  return { name: String(n.name || '').slice(0, 60), source: 'OpenStreetMap', approx: true, walk: WALK, box: { s: b.s, w: b.w, n: b.n, e: b.e }, stations: S.map((s) => s.slice(0, 3)), routes: R.map((r) => r.slice(0, 4)), edges: n.edges, xfers: n.xfers };
+  return { name: String(n.name || '').slice(0, 60), source: 'OpenStreetMap', approx: true, walk: WALK, box: { s: b.s, w: b.w, n: b.n, e: b.e }, stations: S.map((s) => s.slice(0, 3)), routes: R.map((r) => [...r.slice(0, 4), r[4] === 1 ? 1 : 0]), edges: n.edges, xfers: n.xfers };
 }
