@@ -1127,3 +1127,21 @@ test('Duelle und Grenzen speichern: jeder seine eigene Reihenfolge, Assistenten 
   for (const [p, b] of [['duels/nix', { ranks: ['a'] }], ['duels/constructor', { ranks: ['a'] }], ['duels/pizza', { ranks: [] }], ['duels/pizza', { ranks: ['<b>'] }], ['limits/pizza', { n: 7 }]]) assert.ok((await call(`/api/${p}`, 'PUT', b, A)).status >= 400, p);
   assert.equal((await call('/api/duels/pizza', 'PUT', { ranks: ['a1'] })).status, 401);
 });
+
+test('Google: findet Lokale trotz Adresse in der Suche und Stadt im Namen, aber keine fremde Filiale', async () => {
+  const { matchPlace } = await import('../server/google.js');
+  const region = { lat: 51.507, lng: -0.128, box: [-0.51, 51.287, 0.334, 51.692] };
+  const env = { DB: { prepare: () => ({ bind: () => ({ first: async () => ({ v: '1' }) }) }) } };
+  const g = (id, text, lat, lng, primaryType, formattedAddress = '') => ({ id, displayName: { text }, location: { latitude: lat, longitude: lng }, types: [primaryType], primaryType, formattedAddress });
+  const real = globalThis.fetch, asked = [];
+  const run = async (p, byArea, byName) => { asked.length = 0; globalThis.fetch = async (u, o) => { const q = JSON.parse(o.body).textQuery; asked.push(q); return Response.json({ places: q.includes(p.area) ? byArea : byName }); }; try { return (await matchPlace(env, 'k', p, 'London', null, region))?.id || null; } finally { globalThis.fetch = real; } };
+  const house = g('haus', '1 Testweg', 51.506, -0.087, 'premise'), bar = g('bar', "Adas - Cocktail Bar", 51.5061, -0.0871, 'bar');
+  const P = { title: "Ada's - Cocktail Bar", area: 'Haus, 1 Testweg, London SE1 2ZZ', cat: 'Nachts', lat: 51.506, lng: -0.087 };
+  assert.equal(await run(P, [house], [bar]), 'bar'); assert.deepEqual(asked, [`${P.title}, ${P.area}, London`, `${P.title}, London`]);
+  assert.equal(await run(P, [bar], []), 'bar'); assert.equal(asked.length, 1, 'zweite Suche nur wenn nötig');
+  const K = { title: 'Kette Ost', area: '3 Ostweg, London NW1 3ZZ', cat: 'Café', lat: null, lng: null };
+  assert.equal(await run(K, [], [g('west', 'Kette', 51.5, -0.2, 'cafe', '9 Westweg, London W1A 1AA')]), null);
+  assert.equal(await run(K, [], [g('ost', 'Kette', 51.52, -0.13, 'cafe', '3 Ostweg, London NW1 3ZZ')]), 'ost');
+  const F = { title: 'Zuckel London', area: 'Soho', cat: 'Café', lat: null, lng: null };
+  assert.equal(await run(F, [g('nagel', 'Zuckel Nails', 51.51, -0.13, 'beauty_salon'), g('keks', 'Zuckel Cookies', 51.51, -0.13, 'bakery')], []), 'keks'); assert.equal(asked.length, 1);
+});

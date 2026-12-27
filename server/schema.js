@@ -153,4 +153,6 @@ export const MIGRATIONS = [
   ['UPDATE places SET gtried = 0 WHERE lat IS NULL AND gplace IS NOT NULL AND deleted = 0'],
   // 14: ähnliche Orte (public/js/groups.js): Reihenfolge je Mitglied aus dem Duell und Grenze je Gruppe, JSON { pizza: 1 }
   ['CREATE TABLE IF NOT EXISTS duels (trip_id TEXT NOT NULL REFERENCES trips(id) ON DELETE CASCADE, kind TEXT NOT NULL, member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE, ranks TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (trip_id, kind, member_id))', 'ALTER TABLE trips ADD COLUMN limits TEXT'],
+  // 15: Orte ohne Google-Treffer noch einmal abgleichen, die Suche findet jetzt mehr (server/google.js). Nur Reisen, die noch kommen.
+  ["UPDATE places SET gtried = 0 WHERE gplace IS NULL AND deleted = 0 AND trip_id IN (SELECT id FROM trips WHERE \"end\" >= date('now'))"],
 ];

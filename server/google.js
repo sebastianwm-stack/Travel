@@ -126,20 +126,34 @@ export async function matchPlace(env, key, p, dest = '', home = null, region = n
     if (hasPos || atDest(g, region)) return g;
     await spend(env, 'abgleich');
   }
-  const j = await call(key, 'places:searchText', {
+  const bias = hasPos || open ? { locationBias: { circle: { center: hasPos ? { latitude: p.lat, longitude: p.lng } : { latitude: home.lat, longitude: home.lng }, radius: hasPos ? 500 : 3000 } } } : region ? { locationBias: { circle: { center: { latitude: region.lat, longitude: region.lng }, radius: 30000 } } } : {};
+  const search = async (textQuery) => ((await call(key, 'places:searchText', {
     fields: DETAIL.split(',').map((f) => `places.${f}`).join(','),
-    body: { textQuery: [p.title, p.area, dest].filter(Boolean).join(', '), languageCode: 'de', maxResultCount: open ? 10 : 3, ...(hasPos || open ? { locationBias: { circle: { center: hasPos ? { latitude: p.lat, longitude: p.lng } : { latitude: home.lat, longitude: home.lng }, radius: hasPos ? 500 : 3000 } } } : region ? { locationBias: { circle: { center: { latitude: region.lat, longitude: region.lng }, radius: 30000 } } } : {}) },
-  });
-  const list = (j.places || []).filter((g) => g.location && (hasPos || atDest(g, region)));
-  const branch = open && nearestBranch(p, list, dest, home);
-  if (branch) return branch;
-  // nah dran und ähnlicher Name, sonst lieber nichts als ein falsches Foto
-  const ok = list.find((g) => {
-    const d = hasPos ? km(p, { lat: g.location.latitude, lng: g.location.longitude }) : null;
-    const s = similar(p.title, g.displayName?.text);
-    return d === null ? s >= 0.6 : (d < 0.25 && s >= 0.3) || (d < 0.8 && s >= 0.6);
-  });
-  return ok || null;
+    body: { textQuery, languageCode: 'de', maxResultCount: open ? 10 : 3, ...bias },
+  })).places || []).filter((g) => g.location && (hasPos || atDest(g, region)));
+  const list = await search([p.title, p.area, dest].filter(Boolean).join(', '));
+  const hit = (open && nearestBranch(p, list, dest, home)) || list.find((g) => fits(p, g, dest, hasPos));
+  if (hit) return hit;
+  // Mit ganzer Adresse in der Suche nennt Google manchmal nur das Haus, nicht das Lokal darin: noch einmal nur mit dem Namen.
+  const nums = addressParts(p.area);
+  if (!nums.length) return null;
+  await spend(env, 'abgleich');
+  const again = await search([p.title, dest].filter(Boolean).join(', '));
+  // Ohne eigene Lage muss die Adresse stimmen, sonst wäre es womöglich eine andere Filiale
+  return again.find((g) => fits(p, g, dest, hasPos) && (hasPos || addressParts(g.formattedAddress).some((x) => nums.includes(x)))) || null;
+}
+
+// Teile der Adresse mit Ziffern ab drei Zeichen, vor allem die Postleitzahl ("2SX", "10013")
+const addressParts = (s) => plain(s).split(' ').filter((w) => w.length > 2 && /\d/.test(w));
+const FOOD = new Set(['Essen', 'Café', 'Nachts']);
+// nah dran und ähnlicher Name, sonst lieber nichts als ein falsches Foto
+function fits(p, g, dest, hasPos) {
+  const d = hasPos ? km(p, { lat: g.location.latitude, lng: g.location.longitude }) : null, name = g.displayName?.text;
+  const ok = (s) => (d === null ? s >= 0.6 : (d < 0.25 && s >= 0.3) || (d < 0.8 && s >= 0.6));
+  if (ok(similar(p.title, name))) return true;
+  // "Laden London" heißt bei Google oft "Laden Bakery": die Stadt im Namen zählt nicht mit, dafür muss die Art passen
+  const city = norm(dest).split(' '), own = norm(p.title).split(' ').filter((w) => w.length > 1 && !city.includes(w));
+  return own.length > 0 && ok(similar(own.join(' '), name)) && FOOD.has(p.cat) === FOOD.has(catOf(g.types, g.primaryType));
 }
 
 // Orte ohne Google-Daten nachholen, ein paar pro Aufruf
