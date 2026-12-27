@@ -6,7 +6,7 @@ const WALK_MIN_PER_KM = 12.5;  // ca. 4,8 km/h und Umwege durchs Straßenraster
 const ACCESS_KM = 1.1;         // so weit läuft man höchstens zu einer Station
 const ENTRY_SEC = 120;         // Treppen, Drehkreuz, Bahnsteig
 const EXIT_SEC = 60;
-const SAME_STATION_XFER = 120;
+const SAME_STATION_XFER = 120; // die drei gelten, wenn das Netz keine eigenen Werte mitbringt (net.walk)
 
 const rad = (x) => (x * Math.PI) / 180;
 export function km(a, b) {
@@ -37,13 +37,14 @@ class Heap {
 }
 
 export function makeRouter(net) {
+  const [entry, exit, change] = net.walk || [ENTRY_SEC, EXIT_SEC, SAME_STATION_XFER];
   const st = net.stations.map(([name, la, ln]) => ({ name, lat: la / 1e5, lng: ln / 1e5 }));
   const routes = net.routes.map(([name, color, text, wait]) => ({ name, color, text, wait }));
   const box = st.reduce((b, s) => ({ s: Math.min(b.s, s.lat), n: Math.max(b.n, s.lat), w: Math.min(b.w, s.lng), e: Math.max(b.e, s.lng) }), { s: 90, n: -90, w: 180, e: -180 });
 
   // Knoten = Station × Linie
   const nodeOf = new Map(); const nodeSt = []; const nodeR = [];
-  const node = (s, r) => { const k = s * 64 + r; let n = nodeOf.get(k); if (n === undefined) { n = nodeSt.length; nodeOf.set(k, n); nodeSt.push(s); nodeR.push(r); } return n; };
+  const node = (s, r) => { const k = s * 512 + r; let n = nodeOf.get(k); if (n === undefined) { n = nodeSt.length; nodeOf.set(k, n); nodeSt.push(s); nodeR.push(r); } return n; };
   const ride = []; // je Knoten: [nachbar, sek, ...]
   const add = (a, b, sec) => { (ride[a] ||= []).push(b, sec); };
   for (let i = 0; i < net.edges.length; i += 4) {
@@ -91,7 +92,7 @@ export function makeRouter(net) {
     for (const [s, k] of near(p)) {
       for (const n of atStation[s]) {
         const w = wait(nodeR[n]); if (w < 0) continue;
-        const c = walkSec(k) + ENTRY_SEC + w;
+        const c = walkSec(k) + entry + w;
         if (c < dist[n]) { dist[n] = c; h.push(c, n); }
       }
     }
@@ -103,7 +104,7 @@ export function makeRouter(net) {
       // umsteigen in derselben Station
       for (const m of atStation[s]) {
         if (m === n) continue; const w = wait(nodeR[m]); if (w < 0) continue;
-        const c = d + SAME_STATION_XFER + w; if (c < dist[m]) { dist[m] = c; prev[m] = n; h.push(c, m); }
+        const c = d + change + w; if (c < dist[m]) { dist[m] = c; prev[m] = n; h.push(c, m); }
       }
       // umsteigen zu verbundenen Stationen (Stationskomplexe)
       const x = xfer[s] || [];
@@ -134,7 +135,7 @@ export function makeRouter(net) {
     const { dist, prev } = from(a, svcOf(date));
     let best = Infinity, bestNode = -1;
     for (const [s, k] of near(b)) {
-      for (const n of atStation[s]) { const c = dist[n] + walkSec(k) + EXIT_SEC; if (c < best) { best = c; bestNode = n; } }
+      for (const n of atStation[s]) { const c = dist[n] + walkSec(k) + exit; if (c < best) { best = c; bestNode = n; } }
     }
     if (bestNode < 0 || !Number.isFinite(best)) return direct < 2.5 ? walk : null;
     const lines = []; const path = [];
@@ -147,5 +148,5 @@ export function makeRouter(net) {
     return { ...choice, walkMin: walk.min, walk: { min: walk.min }, transit };
   }
 
-  return { covers, trip, name: net.name };
+  return { covers, trip, name: net.name, approx: Boolean(net.approx), source: net.source, net };
 }

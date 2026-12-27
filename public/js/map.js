@@ -137,6 +137,44 @@ export function addRoute(map, points) {
   if (map.isStyleLoaded()) add(); else map.once('load', add);
 }
 
+// ---------- Bahnnetz ----------
+// Linien in ihren Farben, gerade von Station zu Station. Teilen sich mehrere Linien ein Stück, liegen sie nebeneinander.
+export function netGeo(net) {
+  const at = (i) => [net.stations[i][2] / 1e5, net.stations[i][1] / 1e5];
+  const pairs = new Map(), used = new Map();
+  for (let i = 0; i < net.edges.length; i += 4) {
+    const [a, b, r] = net.edges.slice(i, i + 3), k = a < b ? `${a}|${b}` : `${b}|${a}`;
+    pairs.set(k, [...(pairs.get(k) || []), r]);
+    for (const s of [a, b]) used.set(s, (used.get(s) || new Set()).add(r));
+  }
+  const lines = [...pairs].flatMap(([k, rs]) => {
+    const [a, b] = k.split('|').map(Number);
+    // Linien gleicher Farbe (New York: A und C) zeichnen wir nur einmal
+    const colors = [...new Set(rs.map((r) => net.routes[r][1]))];
+    return colors.map((c, i) => ({ type: 'Feature', properties: { c, o: i - (colors.length - 1) / 2 }, geometry: { type: 'LineString', coordinates: [at(a), at(b)] } }));
+  });
+  const stops = [...used].map(([s, rs]) => ({ type: 'Feature', properties: { n: net.stations[s][0], k: -rs.size }, geometry: { type: 'Point', coordinates: at(s) } }));
+  return { lines: { type: 'FeatureCollection', features: lines }, stops: { type: 'FeatureCollection', features: stops } };
+}
+const NET_LAYERS = ['netz-rand', 'netz', 'netz-halt', 'netz-name'];
+export function showNet(map, net, on) {
+  const go = () => {
+    if (!map.getSource('netz')) {
+      if (!on) return;
+      const g = netGeo(net), below = map.getLayer('route-halo') ? 'route-halo' : undefined;
+      const w = (add) => ['interpolate', ['linear'], ['zoom'], 10, 1.2 + add, 13, 2.6 + add, 16, 4.5 + add], off = ['interpolate', ['linear'], ['zoom'], 10, ['*', ['get', 'o'], 1.2], 13, ['*', ['get', 'o'], 2.6], 16, ['*', ['get', 'o'], 4.5]];
+      map.addSource('netz', { type: 'geojson', data: g.lines });
+      map.addSource('netz-halte', { type: 'geojson', data: g.stops });
+      const line = (id, color, add, opacity) => map.addLayer({ id, type: 'line', source: 'netz', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': color, 'line-width': w(add), 'line-offset': off, 'line-opacity': opacity } }, below);
+      line('netz-rand', '#FFFFFF', 2, 0.7); line('netz', ['get', 'c'], 0, 0.85);
+      map.addLayer({ id: 'netz-halt', type: 'circle', source: 'netz-halte', minzoom: 11.8, paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 2, 16, 5], 'circle-color': '#FFFFFF', 'circle-stroke-color': '#161616', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 12, 1, 16, 2] } }, below);
+      map.addLayer({ id: 'netz-name', type: 'symbol', source: 'netz-halte', minzoom: 12.8, layout: { 'text-field': ['get', 'n'], 'text-font': ['Noto Sans Bold'], 'text-size': 11, 'text-anchor': 'top', 'text-offset': [0, 0.6], 'text-max-width': 8, 'symbol-sort-key': ['get', 'k'] }, paint: { 'text-color': '#161616', 'text-halo-color': '#FFFFFF', 'text-halo-width': 1.6 } }, below);
+    }
+    for (const id of NET_LAYERS) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
+  };
+  if (map.isStyleLoaded()) go(); else map.once('load', go);
+}
+
 // Die Unterkunft: eigener Pin mit Haus, immer sichtbar
 export function addHome(ml, map, hotel) {
   const el = document.createElement('div');

@@ -6,9 +6,9 @@ import { S, scoreOf, frame, trip, stopsOf, pool, defaultDay, heartsOf, commentsO
 import { api } from './api.js';
 import { dayChips, stopCard, sticker, avatars, empty, register, routeUrl, areaOf, photo, blurbHTML } from './components.js';
 import { thread, mountThread, openPlace, keepOpen } from './sheets.js';
-import { loadMapLib, baseMap, addPin, addRoute, addHome, hasCoords, declutter, hotspot, NEAR } from './map.js';
+import { loadMapLib, baseMap, addPin, addRoute, addHome, hasCoords, declutter, hotspot, NEAR, showNet } from './map.js';
 import { filterButton, applyFilter } from './filter.js';
-import { routerFor } from './transit/index.js';
+import { tripRouter } from './transit/auto.js';
 import { daySlots } from './frame.js';
 import { reasonFor } from './timing.js';
 import { standTag } from './vote.js';
@@ -54,7 +54,7 @@ export function viewPlan() {
     ${head}
     <div id="map" role="application" aria-label="Karte des Tages"></div>
     <div class="carousel-wrap">
-      <div class="map-tools">${filterButton('karte')}<button class="map-all" type="button" data-map-all hidden>Alle Orte</button></div>
+      <div class="map-tools"><button class="map-net" type="button" data-map-net hidden>${TRAIN_IC}Bahnnetz</button>${filterButton('karte')}<button class="map-all" type="button" data-map-all hidden>Alle Orte</button></div>
       ${tools}
       <div class="carousel" data-carousel>
         ${stops.map(miniCard).join('')}
@@ -141,14 +141,20 @@ async function applyMoves(moves, msg) {
   } catch (e) { toast(e.message); }
 }
 
-// ---------- Wege zwischen den Stopps (U-Bahn-Fahrplan, sonst nichts) ----------
-let router = { trip: null, r: null, loading: false };
+// ---------- Wege zwischen den Stopps und Bahnnetz ----------
+let router = { key: null, r: null, loading: null };
 function ensureRouter() {
-  const t = trip();
-  if (router.trip === t.id || router.loading) return;
-  router.loading = true;
-  routerFor([t.hotel, ...S.data.places]).then((r) => { router = { trip: t.id, r, loading: false }; if (r) window.dispatchEvent(new Event('rb:render')); })
-    .catch(() => { router = { trip: t.id, r: null, loading: false }; });
+  const t = trip(), points = [t.hotel, ...S.data.places].filter((p) => p && hasCoords(p));
+  // mit den ersten Orten einer neuen Reise nochmal nachsehen
+  const key = `${t.id}|${points.length > 0}`;
+  if (router.key === key) return router.loading;
+  const mine = router = { key, r: null, loading: null };
+  mine.loading = tripRouter(t, points).catch(() => null).then((r) => {
+    mine.r = r;
+    if (r && router === mine && planUi.mode === 'ablauf') window.dispatchEvent(new Event('rb:render'));
+    return r;
+  });
+  return mine.loading;
 }
 const WALK_IC = I('<circle cx="13" cy="4" r="2"/><path d="m9 21 2-6 3 3v3M10 12l1-4 3 2 3 1M11 8l-3 2-1 4"/>');
 const TRAIN_IC = I('<rect x="5" y="3" width="14" height="14" rx="4"/><path d="M5 11h14M8 21l2-4M16 21l-2-4"/><circle cx="9" cy="14" r=".6"/><circle cx="15" cy="14" r=".6"/>');
@@ -157,10 +163,11 @@ function leg(a, b, d, sug = false) {
   if (!router.r || !a || !b || !hasCoords(a) || !hasCoords(b)) return '';
   const r = router.r.trip(a, b, { date: d });
   if (!r) return '';
+  const about = router.r.approx ? 'ca. ' : '';
   const url = (mode) => `https://www.google.com/maps/dir/?api=1&origin=${a.lat},${a.lng}&destination=${b.lat},${b.lng}&travelmode=${mode}`;
   const walkOpt = r.walk ? `<a class="leg-o" href="${url('walking')}" target="_blank" rel="noopener" data-stop aria-label="${r.walk.min} Minuten zu Fuß">${WALK_IC}<span>${r.walk.min} Min. zu Fuß</span></a>` : '';
   const t = r.transit;
-  const trainOpt = t ? `<a class="leg-o" href="${url('transit')}" target="_blank" rel="noopener" data-stop aria-label="${t.min} Minuten mit Linie ${t.lines.map((l) => l.name).join(', ')} ab ${esc(t.from)}">${TRAIN_IC}<span>${t.min} Min. ${t.lines.map((l) => `<i class="ln" style="background:${l.color};color:${l.text}">${esc(l.name)}</i>`).join('')}${r.mode === 'transit' ? `<small>ab ${esc(t.from)}</small>` : ''}</span></a>` : '';
+  const trainOpt = t ? `<a class="leg-o" href="${url('transit')}" target="_blank" rel="noopener" data-stop aria-label="${t.min} Minuten mit Linie ${t.lines.map((l) => l.name).join(', ')} ab ${esc(t.from)}">${TRAIN_IC}<span>${about}${t.min} Min. ${t.lines.map((l) => `<i class="ln" style="background:${l.color};color:${l.text}">${esc(l.name)}</i>`).join('')}${r.mode === 'transit' ? `<small>ab ${esc(t.from)}</small>` : ''}</span></a>` : '';
   // die andere Möglichkeit nur, wenn sie eine echte Wahl ist (Bahn kaum langsamer, Laufweg nicht zu lang)
   const showOther = r.mode === 'walk' ? t && r.walk.min >= 10 && t.min <= r.walk.min + 5 : r.walk && r.walk.min <= 35;
   const first = r.mode === 'walk' ? walkOpt : trainOpt;
@@ -178,6 +185,13 @@ function rowCard(p) {
       ${blurbHTML(p, 'one')}</div>
     <button class="drag-h" data-drag="${p.id}" data-stop aria-label="${esc(p.title)} verschieben" title="Ziehen zum Verschieben">${GRIP}</button>
   </article>`;
+}
+
+// Woher die Fahrzeiten kommen (die Quellen möchten genannt werden)
+function netSource() {
+  if (!router.r) return '';
+  const src = { 'TfL Open Data': 'Fahrzeiten: Powered by TfL Open Data', 'MTA GTFS': 'Fahrzeiten: Fahrplan der MTA', OpenStreetMap: 'Bahnlinien: © OpenStreetMap-Mitwirkende. Fahrzeiten geschätzt.' }[router.r.source];
+  return src ? `<p class="net-src">${src}</p>` : '';
 }
 
 function ablauf(d) {
@@ -234,6 +248,7 @@ function ablauf(d) {
   return `${hint}
     ${anySug ? `<button class="btn primary wide" data-act="sugTakeAll" data-day="${d}">${ICON.check}Vorschläge für ${weekday(d)} übernehmen</button>` : ''}
     <div class="slots">${startRow}${sections}${endRow}</div>
+    ${netSource()}
     ${loose.length ? `<section class="slot" data-slot="" data-day="${d}"><div class="slot-h"><span class="slot-ic" aria-hidden="true">${I('<circle cx="12" cy="12" r="3"/>')}</span><h3>Irgendwann</h3></div>${loose.map(rowCard).join('')}</section>` : ''}`;
 }
 
@@ -299,6 +314,17 @@ export async function mountPlan(root) {
       all0.textContent = wide ? 'Näher ran' : 'Alle Orte';
     });
   }
+
+  // Bahnnetz ein und aus, die Wahl merkt sich das Handy
+  const nb = root.querySelector('[data-map-net]'), here = map;
+  ensureRouter()?.then((r) => {
+    if (!r || !nb || !el.isConnected || map !== here) return;
+    let on = localStorage.getItem('rb.bahnnetz') !== 'aus';
+    const draw = () => { nb.classList.toggle('on', on); nb.setAttribute('aria-pressed', on); showNet(here, r.net, on); };
+    nb.hidden = false;
+    nb.addEventListener('click', () => { on = !on; try { localStorage.setItem('rb.bahnnetz', on ? 'an' : 'aus'); } catch { /* egal */ } draw(); });
+    draw();
+  });
 
   planUi.refilter = () => {
     if (!el.isConnected) return false;

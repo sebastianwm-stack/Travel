@@ -147,4 +147,6 @@ export const MIGRATIONS = [
   ['CREATE TABLE IF NOT EXISTS laters (place_id TEXT NOT NULL REFERENCES places(id) ON DELETE CASCADE, member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE, at INTEGER NOT NULL, PRIMARY KEY (place_id, member_id))'],
   // 11: wem ein KI-Assistent gehört (leer: Reiseleitung)
   ['ALTER TABLE members ADD COLUMN owner TEXT'],
+  // 12: Streckennetz des Ziels aus OpenStreetMap (public/js/transit/osm.js), einmal je Reise
+  ['CREATE TABLE IF NOT EXISTS nets (trip_id TEXT PRIMARY KEY REFERENCES trips(id) ON DELETE CASCADE, net TEXT NOT NULL, at INTEGER NOT NULL)'],
 ];

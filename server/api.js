@@ -4,6 +4,8 @@ import { json, fail, sha256, rid, newToken, str, isDate, isTime, num, daysOf, ad
 import { validCat, guessCat } from './cats.js';
 import { suggestPlan, draftPlan, SLOTS } from './plan.js';
 import { routerFor, ttOf } from '../public/js/transit/index.js';
+import { makeRouter } from '../public/js/transit/router.js';
+import { checkNet } from '../public/js/transit/osm.js';
 import { frameOf } from '../public/js/frame.js';
 import { weatherFor, wetDays, weatherLoc } from './weather.js';
 import { writeBlurbs, cleanBlurb } from './blurbs.js';
@@ -74,6 +76,7 @@ function tripOut(trip) {
 
 // google: ohne Schlüssel gehen keine Google-Daten an die App (Fotos laden dann nicht, Öffnungszeiten veralten).
 // Sie bleiben gespeichert und sind mit einem neuen Schlüssel sofort wieder da.
+const savedNet = async (env, trip) => safeJSON((await env.DB.prepare('SELECT net FROM nets WHERE trip_id = ?').bind(trip.id).first())?.net || 'null', null);
 const PLANNING = ['day', 'slot', 'time', 'ord', 'booked', 'decision'];
 const NO_PLANNING = 'Einplanen machen die Mitreisenden selbst. Neue Orte landen bei den Ideen.';
 const NOT_YOURS = 'Ändern, bewerten und entfernen kannst du nur Orte, die du selbst eingetragen hast (in reise_ansehen mit von_dir).';
@@ -481,6 +484,16 @@ export async function handleApi(request, env, url, ctx) {
     return json({ days: await weatherFor(env, trip, weatherLoc(trip, places)).catch(() => ({})) });
   }
 
+  // --- Streckennetz: baut ein Handy aus OpenStreetMap (public/js/transit/auto.js), hier liegt es für alle ---
+  if (path === '/transit' && method === 'GET') return json({ net: await savedNet(env, trip) });
+  if (path === '/transit' && method === 'PUT') {
+    if (Number(request.headers.get('content-length') || 0) > 1e6) return fail(413, 'Das Netz ist zu groß.');
+    const net = checkNet(await body(request));
+    if (!net) return fail(400, 'Das Netz ist unvollständig.');
+    await env.DB.prepare('INSERT INTO nets (trip_id, net, at) VALUES (?, ?, ?) ON CONFLICT(trip_id) DO UPDATE SET net = excluded.net, at = excluded.at').bind(trip.id, JSON.stringify(net), now).run();
+    return json({ ok: true });
+  }
+
   // --- Tagesgerüst und Vorschläge ---
   if (path === '/plan/draft' && method === 'POST') {
     const s = await loadState(env, trip);
@@ -497,7 +510,7 @@ export async function handleApi(request, env, url, ctx) {
     const days = daysOf(trip);
     const b = await body(request);
     const home = safeJSON(trip.hotel || 'null', null);
-    const [router, wx] = await Promise.all([routerFor([home, ...s.places]), within(weatherFor(env, trip, weatherLoc(trip, s.places)).catch(() => ({})), 1500, {})]);
+    const [router, wx] = await Promise.all([routerFor([home, ...s.places]).then(async (r) => { const n = r ? null : await savedNet(env, trip).catch(() => null); return r || (n?.edges?.length ? makeRouter(n) : null); }), within(weatherFor(env, trip, weatherLoc(trip, s.places)).catch(() => ({})), 1500, {})]);
     const frame = frameOf(trip, s.items.map(itemOut));
     const draft = draftPlan(places.map((p) => ({ ...p, hearts: hc.get(p.id) || 0, g: trip.gkey ? safeJSON(p.ginfo || 'null', null) : null })), days, { start: trip.start, end: trip.end, home, tt: ttOf(router), frame, wet: wetDays(wx) });
     if (Array.isArray(b.days)) for (const d of Object.keys(draft)) if (!b.days.includes(d)) delete draft[d];

@@ -925,3 +925,52 @@ test('Assistent eines Mitreisenden: eigene Ideen ja, Fremdes und Plan nein', asy
   assert.match((await tool(light, 'ort_entfernen', { id })).error, /eingeplant/);
   assert.ok((await tool(full, 'orte_bewerten', rate(turm))).bewertet);
 });
+
+test('London-Router: Zeiten nah am TfL-Routenplaner', async () => {
+  const { routerFor } = await import('../public/js/transit/index.js');
+  const kx = { lat: 51.5308, lng: -0.1238 }, r = await routerFor([kx]);
+  assert.equal(r.name, 'London'); assert.equal(r.approx, false);
+  // in Klammern: TfL-Planer an einem Werktag, 13 Uhr
+  for (const [lat, lng, tfl] of [[51.5081, -0.0759, 36], [51.5049, -0.0195, 33], [51.4826, -0.0077, 50], [51.4713, -0.4543, 61], [51.6634, -0.3965, 69]]) {
+    const t = r.trip(kx, { lat, lng }, { date: '2027-05-28' }).transit;
+    assert.ok(Math.abs(t.min - tfl) <= Math.max(6, tfl * 0.2), `${t.to}: ${t.min} statt ${tfl} Min.`);
+  }
+});
+
+test('Bahnnetz aus OpenStreetMap: bauen, prüfen, für die Reise speichern', async () => {
+  const { buildNet, checkNet, areaOf, waitOf, queryFor } = await import('../public/js/transit/osm.js');
+  const { makeRouter } = await import('../public/js/transit/router.js');
+  const { netGeo } = await import('../public/js/map.js');
+  const box = areaOf([{ lat: 60.17, lng: 24.94 }, { lat: 60.2, lng: 24.9 }, { lat: 40, lng: 2 }]);
+  assert.ok(box.s < 60.1 && box.n > 60.25 && box.n - box.s < 0.6 && box.e - box.w < 1.1, JSON.stringify(box));
+  assert.match(queryFor(box), /subway/);
+  assert.deepEqual([waitOf('10', 1), waitOf('00:10', 1), waitOf('00:06:00', 1), waitOf('?', 77), waitOf(undefined, 77)], [300, 300, 180, 77, 77]);
+
+  // M1 mit vier Halten (je Richtung eigene Punkte), eine Tram quer dazu, ein Fernzug und ein Halt außerhalb
+  const node = (id, name, lat, lon) => ({ type: 'node', id, lat, lon, tags: { name } });
+  const rel = (tags, refs) => ({ type: 'relation', id: refs[0], tags: { type: 'route', ...tags }, members: refs.map((ref) => ({ type: 'node', role: 'stop', ref })).concat({ type: 'way', role: '', ref: 1 }) });
+  const osm = { elements: [
+    node(1, 'Hafen', 60.16, 24.94), node(2, 'Markt', 60.17, 24.94), node(3, 'Oper', 60.18, 24.94), node(4, 'Zoo', 60.2, 24.94), node(12, 'Märkt', 60.1702, 24.9401), node(13, 'Markt', 60.1701, 24.9399), node(5, 'Museum', 60.1701, 24.96), node(9, 'Weit weg', 61.5, 24.9),
+    rel({ route: 'subway', ref: 'M1', colour: '#008d41', interval: '4' }, [1, 2, 3, 4, 9]), rel({ route: 'subway', ref: 'M1' }, [4, 3, 13, 1]),
+    rel({ route: 'tram', name: 'Tram 7: Markt → Museum', ref: '7;8', colour: 'red"><script>' }, [13, 5]), rel({ route: 'train', ref: 'ICE', service: 'long_distance' }, [1, 4]),
+  ] };
+  const net = buildNet(osm, box, 'Helsinki');
+  assert.deepEqual(net.routes.map((r) => [r[0], r[1], r[3][0]]), [['M1', '#008D41', 120], ['7', '#C0392B', 300]]);
+  assert.deepEqual(net.stations.map((s) => s[0]).sort(), ['Hafen', 'Markt', 'Museum', 'Oper', 'Zoo']);
+  const t = makeRouter(net).trip({ lat: 60.16, lng: 24.941 }, { lat: 60.1702, lng: 24.961 });
+  assert.deepEqual(t.transit.lines.map((l) => l.name), ['M1', '7']);
+  assert.equal(netGeo(net).lines.features.length, 4);
+
+  assert.ok(checkNet(net));
+  const bad = (f) => { const n = structuredClone(net); f(n); assert.equal(checkNet(n), null); };
+  bad((n) => { n.routes[0][1] = 'red;background:url(x)'; }); bad((n) => { n.edges[0] = 99; }); bad((n) => { n.stations[0][1] = 'x'; }); bad((n) => { delete n.box; });
+
+  const env = { DB: memoryD1(), FILES: new Map() };
+  const call = async (path, { method = 'GET', body, token } = {}) => { const r = await worker.fetch(new Request(`http://x${path}`, { method, headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: body ? JSON.stringify(body) : undefined }), env); return { status: r.status, ...(await r.json()) }; };
+  const { links: [{ token }] } = await call('/api/setup', { method: 'POST', body: { trip: { name: 'Helsinki', dest: '', start: '2027-03-01', end: '2027-03-02' }, members: [{ key: 'A', name: 'Ada', role: 'admin' }], places: [{ title: 'Hafen', lat: 60.16, lng: 24.94 }, { title: 'Museum', lat: 60.17, lng: 24.96 }] } });
+  assert.equal((await call('/api/transit', { token })).net, null);
+  assert.equal((await call('/api/transit', { method: 'PUT', token, body: { ...net, edges: [1] } })).status, 400);
+  assert.equal((await call('/api/transit', { method: 'PUT', token, body: net })).status, 200);
+  assert.deepEqual((await call('/api/transit', { token })).net.edges, net.edges);
+  assert.ok((await call('/api/plan/draft', { method: 'POST', token, body: {} })).draft);
+});
