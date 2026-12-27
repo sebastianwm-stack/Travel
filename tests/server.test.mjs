@@ -1021,3 +1021,19 @@ test('Google: Lage übernehmen, bei Ketten die Filiale nah am Hotel; Laufen, wen
 
   assert.deepEqual([walkWins(33, 35), walkWins(28, 25), walkWins(33, 31), walkWins(20, 10)], [true, true, false, false]);
 });
+
+test('Google: Filiale in einer anderen Stadt wird verworfen und am Reiseziel neu gesucht', async () => {
+  const { atDest, matchPlace } = await import('../server/google.js');
+  const region = { lat: 51.507, lng: -0.128, box: [-0.51, 51.287, 0.334, 51.692] };
+  const g = (id, latitude, longitude) => ({ id, displayName: { text: 'Mode London' }, location: { latitude, longitude } });
+  const ny = g('ny', 40.72, -74), ldn = g('ldn', 51.514, -0.152);
+  assert.deepEqual([atDest(ny, region), atDest(ldn, region), atDest(g('x', 51.69, -0.42), region), atDest(ny, null), atDest(ny, { lat: 51.5, lng: -0.1, box: null })], [false, true, true, true, false]);
+  const env = { DB: { prepare: () => ({ bind: () => ({ first: async () => ({ v: '1' }) }) }) } }, p = { title: 'Mode London', area: '400 Oxford Street, London', lat: null, lng: null, gplace: 'ny' };
+  const real = globalThis.fetch; let found = [ny, ldn];
+  globalThis.fetch = async (u, o) => Response.json(o.body ? { places: found } : ny);
+  try {
+    assert.equal((await matchPlace(env, 'k', p, 'London', null, region)).id, 'ldn');
+    found = [ny]; assert.equal(await matchPlace(env, 'k', p, 'London', null, region), null, 'lieber nichts als die falsche Stadt');
+    assert.equal((await matchPlace(env, 'k', { ...p, lat: 40.72, lng: -74 }, 'London', null, region)).id, 'ny', 'selbst gesetzte Lage gilt');
+  } finally { globalThis.fetch = real; }
+});

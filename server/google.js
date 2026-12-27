@@ -5,6 +5,7 @@
 // Gespeichert wird je Ort die Google-Place-ID (darf dauerhaft gespeichert werden) und ein kleiner Auszug
 // (ginfo). Fotos holt der Server bei Bedarf und lässt sie eine Woche im Cloudflare-Cache.
 import { guessCat } from './cats.js';
+import { regionOut } from './geo.js';
 import { coreTitle, norm as plain } from '../public/js/geo.js';
 
 const API = 'https://places.googleapis.com/v1';
@@ -106,18 +107,30 @@ export function nearestBranch(p, list, dest, home) {
   return same.sort((a, b) => far(a) - far(b))[0] || null;
 }
 
+// Liegt ein Treffer am Reiseziel (mit rund 50 km Luft)? Sonst landet eine Kette schnell in der Filiale auf einem anderen Kontinent.
+export function atDest(g, region) {
+  if (!region || !g?.location) return true;
+  const { latitude: y, longitude: x } = g.location, b = region.box;
+  return b ? x > b[0] - 0.7 && x < b[2] + 0.7 && y > b[1] - 0.45 && y < b[3] + 0.45 : km(region, { lat: y, lng: x }) < 80;
+}
+
 // Den passenden Google-Ort zu einem unserer Orte finden
-export async function matchPlace(env, key, p, dest = '', home = null) {
+export async function matchPlace(env, key, p, dest = '', home = null, region = null) {
   const open = vague(p, dest) && Number.isFinite(home?.lat) && Number.isFinite(home?.lng);
   const known = p.gplace && !open;
   await spend(env, known ? 'details' : 'abgleich');
-  if (known) return call(key, `places/${p.gplace}?languageCode=de`, { fields: DETAIL });
   const hasPos = Number.isFinite(p.lat) && Number.isFinite(p.lng) && !p.approx;
+  if (known) {
+    const g = await call(key, `places/${p.gplace}?languageCode=de`, { fields: DETAIL });
+    // selbst gesetzte Lage: der Ort darf auch weiter weg sein. Sonst war der frühere Treffer falsch, also neu suchen.
+    if (hasPos || atDest(g, region)) return g;
+    await spend(env, 'abgleich');
+  }
   const j = await call(key, 'places:searchText', {
     fields: DETAIL.split(',').map((f) => `places.${f}`).join(','),
-    body: { textQuery: [p.title, p.area, dest].filter(Boolean).join(', '), languageCode: 'de', maxResultCount: open ? 10 : 3, ...(hasPos || open ? { locationBias: { circle: { center: hasPos ? { latitude: p.lat, longitude: p.lng } : { latitude: home.lat, longitude: home.lng }, radius: hasPos ? 500 : 3000 } } } : {}) },
+    body: { textQuery: [p.title, p.area, dest].filter(Boolean).join(', '), languageCode: 'de', maxResultCount: open ? 10 : 3, ...(hasPos || open ? { locationBias: { circle: { center: hasPos ? { latitude: p.lat, longitude: p.lng } : { latitude: home.lat, longitude: home.lng }, radius: hasPos ? 500 : 3000 } } } : region ? { locationBias: { circle: { center: { latitude: region.lat, longitude: region.lng }, radius: 30000 } } } : {}) },
   });
-  const list = (j.places || []).filter((g) => g.location);
+  const list = (j.places || []).filter((g) => g.location && (hasPos || atDest(g, region)));
   const branch = open && nearestBranch(p, list, dest, home);
   if (branch) return branch;
   // nah dran und ähnlicher Name, sonst lieber nichts als ein falsches Foto
@@ -135,12 +148,13 @@ export async function fillPlaces(env, trip, { limit = 10, ids = null } = {}) {
   if (!key) return { done: 0, left: 0, error: 'kein Schlüssel' };
   const where = ids ? `id IN (${ids.map(() => '?').join(',')})` : 'gtried = 0';
   const { results } = await env.DB.prepare(`SELECT * FROM places WHERE trip_id = ? AND deleted = 0 AND ${where} LIMIT ?`).bind(trip.id, ...(ids || []), limit).all();
+  const region = regionOut(trip);
   let done = 0, error = null, home = null;
   try { home = JSON.parse(trip.hotel || 'null'); } catch { /* egal */ }
   for (let i = 0; i < results.length; i += 4) {
     await Promise.all(results.slice(i, i + 4).map(async (p) => {
       try {
-        const g = await matchPlace(env, key, p, trip.dest, home);
+        const g = await matchPlace(env, key, p, trip.dest, home, region);
         await env.DB.prepare('UPDATE places SET gplace = ?, ginfo = ?, gtried = 1, cat = ? WHERE id = ?').bind(g?.id || null, g ? JSON.stringify(ginfoOf(g)) : null, g ? betterCat(p, g) : p.cat, p.id).run();
         // Google kennt die Lage: übernehmen, wenn wir noch keine haben. Ohne genaue Gegend auch die Adresse, damit klar ist, welche Filiale.
         if (p.lat === null && Number.isFinite(g?.location?.latitude)) {
