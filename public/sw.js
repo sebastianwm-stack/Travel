@@ -1,7 +1,7 @@
 // Offline-Unterstützung: erst frisch aus dem Netz, im Funkloch aus dem Cache.
 // /api/ wird nicht zwischengespeichert (den letzten Reisestand hält die App selbst im localStorage),
 // außer den Fotos der Orte. Kartenkacheln und Fotos lädt "Für unterwegs speichern" (offline.js) vorab.
-const CACHE = 'reisebande-v33';
+const CACHE = 'reisebande-v34';
 const SHELL = ['/', '/index.html', '/style.css', '/js/app.js', '/js/api.js', '/js/state.js', '/js/ui.js', '/js/components.js', '/js/views.js', '/js/sheets.js', '/js/map.js', '/js/themes.js', '/js/push.js', '/js/plan.js', '/js/story.js', '/js/swipe.js', '/js/vote.js', '/js/filter.js', '/js/votes.js', '/js/images.js', '/js/illus.js', '/js/search.js', '/js/locate.js', '/js/geo.js', '/js/tour.js', '/js/transit/index.js', '/js/transit/router.js', '/js/transit/nyc.js', '/js/transit/lon.js', '/js/transit/osm.js', '/js/transit/auto.js', '/js/transit/tfl.js', '/js/frame.js', '/js/timing.js', '/js/stay.js', '/js/planner.js', '/js/draft.js', '/js/drag.js', '/js/offline.js', '/js/weather.js', '/fonts/bricolage.woff2', '/js/mapstyle.js', '/vendor/maplibre/maplibre-gl-csp.js', '/vendor/maplibre/maplibre-gl-csp-worker.js', '/vendor/maplibre/maplibre-gl.css'];
 
 self.addEventListener('install', (e) => {

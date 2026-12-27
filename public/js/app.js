@@ -4,7 +4,7 @@ import { S, refresh, onChange, trip, me } from './state.js';
 import { esc, ICON, toast, sheetOpen, closeSheet, openSheet, ago, fmtShort } from './ui.js';
 import { actions } from './components.js';
 import { viewToday, viewIdeas, viewInfos, mountView } from './views.js';
-import { viewPlan, mountPlan } from './plan.js';
+import { viewPlan, mountPlan, planUi } from './plan.js';
 import { themeFor, skylineSVG } from './themes.js';
 import { autoFill } from './images.js';
 import { maybeTour } from './tour.js';
@@ -33,18 +33,42 @@ function keepImages(root, draw) {
   draw();
   root.querySelectorAll('img.ph').forEach((i) => { const old = have.get(imgKey(i)); if (old) { have.delete(imgKey(i)); i.replaceWith(old); } });
 }
+// Im Plan treffen Vorschläge und Fahrzeiten nach und nach ein. Beim Neuzeichnen bleibt der Abschnitt, den man gerade
+// liest, an seinem Platz, auch wenn darüber etwas dazukommt. Nur ein anderer Tag oder die andere Ansicht beginnt oben.
+let lastPlan = '', lastScroll = 0, held = 0, waiting = 0;
+window.addEventListener('scroll', () => { lastScroll = Date.now(); }, { passive: true });
+window.addEventListener('touchstart', () => { held = Date.now(); }, { passive: true });
+for (const ev of ['touchend', 'touchcancel']) window.addEventListener(ev, () => { held = 0; }, { passive: true });
+const moving = () => Date.now() - lastScroll < 200 || Date.now() - held < 3000;
+function planSpot(sameDay) {
+  const el = [...app.querySelectorAll('.slot')].find((x) => x.getBoundingClientRect().bottom > (app.querySelector('.plan-head')?.offsetHeight || 0));
+  const across = ['.chips', '.plan-tools'].map((q) => [q, app.querySelector(q)?.scrollLeft || 0]);
+  const slot = el?.dataset.slot, top = el?.getBoundingClientRect().top, y = window.scrollY;
+  return () => {
+    for (const [q, x] of across) { const e = app.querySelector(q); if (e) e.scrollLeft = x; }
+    if (!sameDay) { window.scrollTo(0, 0); return; }
+    window.scrollTo(0, y);
+    const now = y > 0 && el && app.querySelector(`.slot[data-slot="${slot}"]`);
+    if (now) window.scrollBy(0, now.getBoundingClientRect().top - top);
+  };
+}
+
 function render({ soft = false } = {}) {
   if (!S.data) return;
   let r = route();
   if (!ROUTES[r]) r = 'heute';
   const keepScroll = soft || r === lastRoute;
+  const samePlan = r === 'plan' && r === lastRoute && planUi.mode === 'ablauf' && lastPlan === `${planUi.day} ${planUi.mode}`;
+  // nicht mitten im Scrollen neu zeichnen, das hält die Bewegung an
+  if (soft && samePlan && moving()) { clearTimeout(waiting); waiting = setTimeout(() => render({ soft: true }), 250); return; }
   const y = window.scrollY;
   const active = document.activeElement;
   const searchFocus = active?.matches?.('[data-search]') ? active.selectionStart : null;
   const html = (S.offlineSince ? `<div class="offline">Offline · Stand ${ago(S.offlineSince)}</div>` : '') + ROUTES[r].view() + installHint(r);
   // Nach einer Stimme kommt der gleiche Stand nochmal vom Server: dann ist nichts zu tun
-  if (soft && r === 'ideen' && r === lastRoute && html === lastHTML) return;
+  if (soft && ((r === 'ideen' && r === lastRoute) || samePlan) && html === lastHTML) return;
   lastHTML = html;
+  const back = r === 'plan' && r === lastRoute ? planSpot(samePlan) : null;
   keepImages(app, () => { app.innerHTML = html; });
   document.body.dataset.route = r;
   mountView(app, r);
@@ -52,8 +76,8 @@ function render({ soft = false } = {}) {
   nav.innerHTML = Object.entries(ROUTES).map(([k, v]) => `<a href="#/${k}" class="${k === r ? 'on' : ''}" ${k === r ? 'aria-current="page"' : ''}>${v.icon}<span>${v.label}</span></a>`).join('');
   nav.hidden = false;
   if (searchFocus !== null) { const s = app.querySelector('[data-search]'); s?.focus(); s?.setSelectionRange(searchFocus, searchFocus); }
-  if (keepScroll && r !== 'plan') window.scrollTo(0, y); else window.scrollTo(0, 0);
-  lastRoute = r;
+  if (back) back(); else if (keepScroll) window.scrollTo(0, y); else window.scrollTo(0, 0);
+  lastRoute = r; lastPlan = `${planUi.day} ${planUi.mode}`;
 }
 
 function installHint(r) {
