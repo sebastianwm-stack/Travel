@@ -1,7 +1,7 @@
 // Ähnliche Orte im Duell: Karten unter "Wir", das Duell selbst und die Grenze je Gruppe.
 import { esc, ICON, toast, openSheet, closeSheet } from './ui.js';
 import { S, me, member, mutate, place, groupsNow } from './state.js';
-import { register, photo, areaOf } from './components.js';
+import { register, photo, areaOf, mapsUrl } from './components.js';
 import { ANY, GROUPS, duelOf } from './groups.js';
 
 export const openDuels = () => groupsNow().filter((g) => g.needed && g.open.includes(me().id));
@@ -56,7 +56,8 @@ export function openDuel(kind) {
     if (show.some((p) => !p)) { closeSheet(); toast('Ein Ort wurde gerade entfernt. Bitte nochmal starten.'); return; }
     box.innerHTML = `${head}<div class="duel-bar" aria-hidden="true"><i style="width:${Math.round(100 * (1 - duel.left() / total))}%"></i></div>
       <p class="hint">Wohin lieber?</p>
-      <div class="duel">${show.map((p) => `<button class="duel-c" data-win="${p.id}">${photo(p)}<b>${esc(p.title)}</b><small>${esc(areaOf(p) || '')}</small>${p.blurb ? `<span>${esc(p.blurb)}</span>` : ''}</button>`).join('')}</div>
+      <div class="duel">${show.map((p) => `<div class="duel-i"><button class="duel-c" data-win="${p.id}">${photo(p)}<b>${esc(p.title)}</b><small>${p.g?.rating ? `★ ${String(p.g.rating).replace('.', ',')} ` : ''}${esc(areaOf(p) || '')}</small>${p.blurb ? `<span>${esc(p.blurb)}</span>` : ''}</button>
+        <a class="btn sm" href="${esc(mapsUrl(p))}" target="_blank" rel="noopener" aria-label="${esc(p.title)} in Google Maps ansehen">${ICON.map}Maps</a></div>`).join('')}</div>
       <button class="btn wide" data-same>Beide gleich gut</button>`;
     wire();
     const choose = (id) => { duel.pick(id); ask(); };
