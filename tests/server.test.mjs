@@ -998,3 +998,26 @@ test('London: Verbindung aus der Antwort des TfL-Planers, Fahrplantag für ferne
   const d = timetableDay('2027-05-28', now); // Freitag, nicht Neujahr
   assert.deepEqual([new Date(d).getUTCDay(), d], [5, '2027-01-08']);
 });
+
+test('Google: Lage übernehmen, bei Ketten die Filiale nah am Hotel; Laufen, wenn es schneller ist', async () => {
+  const { nearestBranch, fillPlaces } = await import('../server/google.js');
+  const { walkWins } = await import('../public/js/transit/router.js');
+  const g = (id, text, latitude, longitude) => ({ id, displayName: { text }, formattedAddress: `${id} Road, London W1, Vereinigtes Königreich`, location: { latitude, longitude } });
+  const list = [g('fern', 'Kette Coffee', 51.50, -0.20), g('nah', 'Kette Coffee', 51.529, -0.121), g('fremd', 'Coffee Haus', 51.53, -0.12)], home = { lat: 51.53, lng: -0.12 };
+  assert.equal(nearestBranch({ title: 'Kette Coffee London' }, list, 'London', home).id, 'nah');
+  assert.equal(nearestBranch({ title: 'Anderer Laden' }, list, 'London', home), null);
+
+  const writes = [], places = [
+    { id: 'a', title: 'Kette Coffee', area: 'London', cat: 'Café', lat: null, lng: null, gplace: 'fern' },
+    { id: 'b', title: 'Kette Coffee', area: 'Soho', cat: 'Café', lat: null, lng: null, gplace: 'fern' },
+    { id: 'c', title: 'Kette Coffee', area: 'London', cat: 'Café', lat: 51.5, lng: -0.2, gplace: 'fern' }];
+  const env = { DB: { prepare: (sql) => ({ bind: (...v) => ({ all: async () => ({ results: places }), first: async () => (/COUNT/.test(sql) ? { n: 0 } : { v: '1' }), run: async () => { writes.push([sql, v]); } }) }) } };
+  const real = globalThis.fetch, bodies = [];
+  globalThis.fetch = async (u, o) => { bodies.push(o.body ? JSON.parse(o.body) : u); return Response.json(o.body ? { places: list } : list[0]); };
+  try { assert.equal((await fillPlaces(env, { id: 't', dest: 'London', gkey: 'x', hotel: JSON.stringify(home) })).done, 3); } finally { globalThis.fetch = real; }
+  assert.equal(bodies.filter((b) => b.textQuery).length, 1, 'nur der Ort ohne Gegend wird neu gesucht');
+  const pos = writes.filter(([q]) => /SET area/.test(q)).map(([, v]) => [v[4], v[0], v[2]]).sort();
+  assert.deepEqual(pos, [['a', 'nah Road, London W1', 51.529], ['b', '', 51.5]]); // c hat schon eine Lage
+
+  assert.deepEqual([walkWins(33, 35), walkWins(28, 25), walkWins(33, 31), walkWins(20, 10)], [true, true, false, false]);
+});

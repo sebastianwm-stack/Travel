@@ -10,6 +10,7 @@ import { loadMapLib, baseMap, addPin, addRoute, addHome, hasCoords, declutter, h
 import { filterButton, applyFilter } from './filter.js';
 import { tripRouter } from './transit/auto.js';
 import { londonWays } from './transit/tfl.js';
+import { walkWins } from './transit/router.js';
 import { km } from './transit/router.js';
 import { daySlots } from './frame.js';
 import { reasonFor } from './timing.js';
@@ -166,18 +167,19 @@ const TRAIN_IC = I('<rect x="5" y="3" width="14" height="14" rx="4"/><path d="M5
 function withLive(r, live, a, b) {
   const far = km(a, b), walk = r?.walk || (far < 4 ? { min: Math.max(1, Math.round(far * 12.5)) } : null);
   if (live.min === null) return r || walk && { min: walk.min, mode: 'walk', lines: [], walk };
-  const mode = walk && walk.min <= 30 && walk.min <= live.min + 4 ? 'walk' : 'transit';
+  const mode = walk && walkWins(walk.min, live.min) ? 'walk' : 'transit';
   return { min: mode === 'walk' ? walk.min : live.min, mode, walk, transit: live };
 }
 // Weg zwischen zwei Stopps: empfohlene Art zuerst, bei Wegen bis 35 Min. zu Fuß auch die andere Möglichkeit
 function leg(a, b, d, slot, sug = false) {
+  if (b && !hasCoords(b) && a) return `<button class="leg leg-miss" data-act="locatePlace" data-id="${b.id}">${ICON.pin || ICON.map}<span>Kein Weg, die Lage fehlt noch. <u>Lage setzen</u></span></button>`;
   if (!router.r || !a || !b || !hasCoords(a) || !hasCoords(b)) return '';
   let r = router.r.trip(a, b, { date: d });
   const live = router.live?.(a, b, d, slot);
   if (live) r = withLive(r, live, a, b);
-  if (!r) return '';
   const about = router.r.approx ? 'ca. ' : '';
   const url = (mode) => `https://www.google.com/maps/dir/?api=1&origin=${a.lat},${a.lng}&destination=${b.lat},${b.lng}&travelmode=${mode}`;
+  if (!r) return `<div class="leg ${sug ? 'to-sug' : ''}"><a class="leg-o" href="${url('transit')}" target="_blank" rel="noopener" data-stop>${ICON.map}<span>Weg in Google Maps ansehen</span></a></div>`;
   const walkOpt = r.walk ? `<a class="leg-o" href="${url('walking')}" target="_blank" rel="noopener" data-stop aria-label="${r.walk.min} Minuten zu Fuß">${WALK_IC}<span>${r.walk.min} Min. zu Fuß</span></a>` : '';
   const t = r.transit;
   const trainOpt = t ? `<a class="leg-o" href="${url('transit')}" target="_blank" rel="noopener" data-stop aria-label="${t.min} Minuten mit ${esc(t.lines.map((l) => l.name).join(', '))} ab ${esc(t.from)}">${t.lines.every((l) => /^Bus /.test(l.name)) ? BUS_IC : TRAIN_IC}<span>${about}${t.min} Min. ${t.lines.map((l) => `<i class="ln" style="background:${l.color};color:${l.text}">${esc(l.name)}</i>`).join('')}${r.mode === 'transit' ? `<small>ab ${esc(t.from)}</small>` : ''}</span></a>` : '';

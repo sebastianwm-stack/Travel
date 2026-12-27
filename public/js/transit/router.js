@@ -14,6 +14,8 @@ export function km(a, b) {
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
   return 12742 * Math.asin(Math.sqrt(h));
 }
+// Laufen, wenn es schneller ist. Bei kurzen Wegen auch, wenn es kaum länger dauert als mit der Bahn.
+export const walkWins = (walk, ride) => walk <= ride || (walk <= 30 && walk <= ride + 4);
 const walkSec = (k) => k * WALK_MIN_PER_KM * 60;
 
 // kleiner Binär-Heap für Dijkstra
@@ -143,8 +145,8 @@ export function makeRouter(net) {
     path.reverse();
     for (const n of path) { const r = routes[nodeR[n]]; if (lines[lines.length - 1]?.name !== r.name) lines.push({ name: r.name, color: r.color, text: r.text }); }
     const transit = { min: Math.round(best / 60), mode: 'transit', lines, from: st[nodeSt[path[0]]].name, to: st[nodeSt[bestNode]].name };
-    // Beide Möglichkeiten mitgeben; gewählt wird Laufen, wenn es nicht deutlich länger dauert
-    const choice = walk.min * 60 <= best + 240 ? walk : transit;
+    // Beide Möglichkeiten mitgeben
+    const choice = walkWins(walk.min, transit.min) ? walk : transit;
     return { ...choice, walkMin: walk.min, walk: { min: walk.min }, transit };
   }
 

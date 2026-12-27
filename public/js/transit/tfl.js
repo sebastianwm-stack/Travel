@@ -38,39 +38,45 @@ export function pickJourney(data, colors = {}) {
 export function londonWays(tripId, net, onNew) {
   const store = `rb.wege.${tripId}`, colors = Object.fromEntries(net.routes.map((r) => [r[0], [r[1], r[2]]]));
   let have = {}; try { have = JSON.parse(localStorage.getItem(store) || '{}') || {}; } catch { /* leer */ }
-  const queue = new Map(), failed = new Map(), sent = [];
-  let running = false;
+  const queue = new Map(), failed = new Map(), sent = [], busy = new Set();
   const pt = (p) => `${p.lat.toFixed(4)},${p.lng.toFixed(4)}`;
-  async function run() {
-    if (running) return; running = true;
-    let fresh = false;
-    while (queue.size) {
-      // höchstens 30 pro Minute, dann kommt der Rest beim nächsten Öffnen
-      const now = Date.now(); while (sent.length && now - sent[0] > 60e3) sent.shift();
-      const batch = [...queue].slice(0, Math.min(3, 30 - sent.length));
-      if (!batch.length) { queue.clear(); break; }
-      await Promise.all(batch.map(async ([key, [a, b, date, slot]]) => {
-        queue.delete(key); sent.push(now);
-        try {
-          const r = await fetch(`https://api.tfl.gov.uk/Journey/JourneyResults/${pt(a)}/to/${pt(b)}?mode=${MODES}&date=${timetableDay(date).replace(/-/g, '')}&time=${HOURS[slot] || '1300'}&timeIs=Departing`, { signal: AbortSignal.timeout(12e3) });
-          // 404: keine Verbindung gefunden, das bleibt so
-          if (!r.ok && r.status !== 404) throw new Error(r.status);
-          have[key] = { ...(r.ok ? pickJourney(await r.json(), colors) : { min: null }), at: now }; fresh = true;
-        } catch { failed.set(key, now); }
-      }));
-    }
-    running = false;
-    if (!fresh) return;
+  let active = 0, later = 0;
+  // Ergebnisse kurz sammeln, dann merken und anzeigen: eine langsame Antwort hält die anderen nicht auf
+  function show() {
+    later = 0;
     const keep = Object.entries(have).filter(([, v]) => Date.now() - v.at < KEEP).sort((a, b) => b[1].at - a[1].at).slice(0, MAX);
     have = Object.fromEntries(keep);
     try { localStorage.setItem(store, JSON.stringify(have)); } catch { /* voll */ }
     onNew();
   }
+  async function get(key, [a, b, date, slot]) {
+    const now = Date.now(); sent.push(now); busy.add(key);
+    try {
+      // weite Wege brauchen bei TfL schon mal 15 Sekunden
+      const r = await fetch(`https://api.tfl.gov.uk/Journey/JourneyResults/${pt(a)}/to/${pt(b)}?mode=${MODES}&date=${timetableDay(date).replace(/-/g, '')}&time=${HOURS[slot] || '1300'}&timeIs=Departing`, { signal: AbortSignal.timeout(30e3) });
+      // 404: keine Verbindung gefunden, das bleibt so
+      if (!r.ok && r.status !== 404) throw new Error(r.status);
+      have[key] = { ...(r.ok ? pickJourney(await r.json(), colors) : { min: null }), at: now };
+      later ||= setTimeout(show, 500);
+    } catch { failed.set(key, Date.now()); }
+    busy.delete(key);
+  }
+  async function run() {
+    if (active >= 3) return; active++;
+    while (queue.size) {
+      // höchstens 30 pro Minute, dann kommt der Rest beim nächsten Öffnen
+      const now = Date.now(); while (sent.length && now - sent[0] > 60e3) sent.shift();
+      if (sent.length >= 30) { queue.clear(); break; }
+      const [key, job] = queue.entries().next().value;
+      queue.delete(key); await get(key, job);
+    }
+    active--;
+  }
   // Verbindung aus dem Speicher; fehlt sie oder ist sie alt, wird sie nebenbei geholt
   return (a, b, date, slot) => {
     if (km(a, b) < 0.6) return null;
     const key = `${pt(a)}>${pt(b)}|${new Date(date).getUTCDay()}|${slot}`, hit = have[key];
-    if ((!hit || Date.now() - hit.at > KEEP) && Date.now() - (failed.get(key) || 0) > 600e3) { queue.set(key, [a, b, date, slot]); setTimeout(run, 0); }
+    if ((!hit || Date.now() - hit.at > KEEP) && !busy.has(key) && Date.now() - (failed.get(key) || 0) > 600e3) { queue.set(key, [a, b, date, slot]); setTimeout(run, 0); }
     return hit || null;
   };
 }

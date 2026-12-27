@@ -149,4 +149,6 @@ export const MIGRATIONS = [
   ['ALTER TABLE members ADD COLUMN owner TEXT'],
   // 12: Streckennetz des Ziels aus OpenStreetMap (public/js/transit/osm.js), einmal je Reise
   ['CREATE TABLE IF NOT EXISTS nets (trip_id TEXT PRIMARY KEY REFERENCES trips(id) ON DELETE CASCADE, net TEXT NOT NULL, at INTEGER NOT NULL)'],
+  // 13: Orte, die Google kennt, denen aber die Lage fehlt, noch einmal abgleichen (server/google.js übernimmt sie jetzt)
+  ['UPDATE places SET gtried = 0 WHERE lat IS NULL AND gplace IS NOT NULL AND deleted = 0'],
 ];

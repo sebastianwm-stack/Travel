@@ -5,9 +5,10 @@
 // Gespeichert wird je Ort die Google-Place-ID (darf dauerhaft gespeichert werden) und ein kleiner Auszug
 // (ginfo). Fotos holt der Server bei Bedarf und lässt sie eine Woche im Cloudflare-Cache.
 import { guessCat } from './cats.js';
+import { coreTitle, norm as plain } from '../public/js/geo.js';
 
 const API = 'https://places.googleapis.com/v1';
-const DETAIL = 'id,displayName,location,rating,userRatingCount,regularOpeningHours.weekdayDescriptions,websiteUri,googleMapsUri,photos,types,primaryType';
+const DETAIL = 'id,displayName,formattedAddress,location,rating,userRatingCount,regularOpeningHours.weekdayDescriptions,websiteUri,googleMapsUri,photos,types,primaryType';
 const SEARCH = 'places.id,places.displayName,places.formattedAddress,places.location,places.types,places.primaryType';
 
 export const googleKey = (env, trip) => env.GOOGLE_PLACES_KEY || trip?.gkey || null;
@@ -95,16 +96,30 @@ export function ginfoOf(g) {
   };
 }
 
+// Nur "London" oder gar nichts als Gegend: bei Ketten ist dann offen, welche Filiale gemeint ist
+const vague = (p, dest) => !Number.isFinite(p.lat) && [...plain(p.area).split(' ')].every((w) => !w || plain(dest).split(' ').includes(w));
+// Filialen desselben Ladens: alle eigenen Wörter des Titels stehen im Namen. Die nächste an der Unterkunft gewinnt.
+export function nearestBranch(p, list, dest, home) {
+  const own = plain(coreTitle(p.title)).split(' ').filter((w) => w && !plain(dest).split(' ').includes(w));
+  const same = list.filter((g) => { const n = plain(g.displayName?.text).split(' '); return own.length && own.every((w) => n.includes(w)); });
+  const far = (g) => km(home, { lat: g.location.latitude, lng: g.location.longitude });
+  return same.sort((a, b) => far(a) - far(b))[0] || null;
+}
+
 // Den passenden Google-Ort zu einem unserer Orte finden
-export async function matchPlace(env, key, p, dest = '') {
-  await spend(env, p.gplace ? 'details' : 'abgleich');
-  if (p.gplace) return call(key, `places/${p.gplace}?languageCode=de`, { fields: DETAIL });
+export async function matchPlace(env, key, p, dest = '', home = null) {
+  const open = vague(p, dest) && Number.isFinite(home?.lat) && Number.isFinite(home?.lng);
+  const known = p.gplace && !open;
+  await spend(env, known ? 'details' : 'abgleich');
+  if (known) return call(key, `places/${p.gplace}?languageCode=de`, { fields: DETAIL });
   const hasPos = Number.isFinite(p.lat) && Number.isFinite(p.lng) && !p.approx;
   const j = await call(key, 'places:searchText', {
     fields: DETAIL.split(',').map((f) => `places.${f}`).join(','),
-    body: { textQuery: [p.title, p.area, dest].filter(Boolean).join(', '), languageCode: 'de', maxResultCount: 3, ...(hasPos ? { locationBias: { circle: { center: { latitude: p.lat, longitude: p.lng }, radius: 500 } } } : {}) },
+    body: { textQuery: [p.title, p.area, dest].filter(Boolean).join(', '), languageCode: 'de', maxResultCount: open ? 10 : 3, ...(hasPos || open ? { locationBias: { circle: { center: hasPos ? { latitude: p.lat, longitude: p.lng } : { latitude: home.lat, longitude: home.lng }, radius: hasPos ? 500 : 3000 } } } : {}) },
   });
   const list = (j.places || []).filter((g) => g.location);
+  const branch = open && nearestBranch(p, list, dest, home);
+  if (branch) return branch;
   // nah dran und ähnlicher Name, sonst lieber nichts als ein falsches Foto
   const ok = list.find((g) => {
     const d = hasPos ? km(p, { lat: g.location.latitude, lng: g.location.longitude }) : null;
@@ -120,12 +135,19 @@ export async function fillPlaces(env, trip, { limit = 10, ids = null } = {}) {
   if (!key) return { done: 0, left: 0, error: 'kein Schlüssel' };
   const where = ids ? `id IN (${ids.map(() => '?').join(',')})` : 'gtried = 0';
   const { results } = await env.DB.prepare(`SELECT * FROM places WHERE trip_id = ? AND deleted = 0 AND ${where} LIMIT ?`).bind(trip.id, ...(ids || []), limit).all();
-  let done = 0, error = null;
+  let done = 0, error = null, home = null;
+  try { home = JSON.parse(trip.hotel || 'null'); } catch { /* egal */ }
   for (let i = 0; i < results.length; i += 4) {
     await Promise.all(results.slice(i, i + 4).map(async (p) => {
       try {
-        const g = await matchPlace(env, key, p, trip.dest);
+        const g = await matchPlace(env, key, p, trip.dest, home);
         await env.DB.prepare('UPDATE places SET gplace = ?, ginfo = ?, gtried = 1, cat = ? WHERE id = ?').bind(g?.id || null, g ? JSON.stringify(ginfoOf(g)) : null, g ? betterCat(p, g) : p.cat, p.id).run();
+        // Google kennt die Lage: übernehmen, wenn wir noch keine haben. Ohne genaue Gegend auch die Adresse, damit klar ist, welche Filiale.
+        if (p.lat === null && Number.isFinite(g?.location?.latitude)) {
+          const area = vague(p, trip.dest) && g.formattedAddress ? g.formattedAddress.split(',').slice(0, -1).join(',').trim().slice(0, 120) : '';
+          await env.DB.prepare("UPDATE places SET area = CASE WHEN ? != '' THEN ? ELSE area END, lat = ?, lng = ?, approx = 0 WHERE id = ? AND lat IS NULL AND title = ? AND area = ?")
+            .bind(area, area, g.location.latitude, g.location.longitude, p.id, p.title, p.area).run();
+        }
         done++;
       } catch (e) {
         error = e.message;

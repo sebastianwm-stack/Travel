@@ -414,6 +414,7 @@ export function showLink(name, token) {
 
 register({
   openPlace: (el) => openPlace(el.dataset.id),
+  locatePlace: (el) => openLocate(el.dataset.id),
   toggleHeart: async (el, e) => {
     e.stopPropagation();
     mutate(`/places/${el.dataset.id}/heart`, { method: 'POST' }, localHeart(el.dataset.id)).catch((err) => toast(err.message));

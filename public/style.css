@@ -620,6 +620,7 @@ img.ph { display: block; object-fit: cover; background: var(--soft); }
 .leg.long { border-left-color: var(--tomato); }
 .leg.long .leg-o:first-child { color: var(--tomato); }
 .leg.to-sug { opacity: .75; }
+.leg-miss { border: 0; border-left: 2.5px dotted var(--line2); background: none; font: inherit; font-size: 13px; color: var(--mute); text-align: left; min-height: 44px; flex-wrap: nowrap; cursor: pointer; }
 .leg-alt { display: flex; align-items: center; gap: 8px; }
 
 /* Formular-Gruppen je Art (Flug, Unterkunft) */
