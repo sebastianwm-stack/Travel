@@ -409,6 +409,7 @@ window.addEventListener('rb:filter', () => { ui.limit = 40; if (!planUi.refilter
 
 register({
   story: (el) => openStory(el.dataset.day),
+  showWir: () => { ui.ideasMode = 'wir'; if (location.hash === '#/ideen') window.dispatchEvent(new Event('rb:render')); else location.hash = '#/ideen'; },
   goSwipe: () => { ui.ideasMode = 'swipen'; location.hash = '#/ideen'; },
   ideasMode: (el) => { ui.ideasMode = el.dataset.m; window.dispatchEvent(new Event('rb:render')); },
   openFilter: (el) => openFilter(el.dataset.where),

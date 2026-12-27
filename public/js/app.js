@@ -9,6 +9,7 @@ import { themeFor, skylineSVG } from './themes.js';
 import { autoFill } from './images.js';
 import { maybeTour } from './tour.js';
 import './sheets.js';
+import { checkAgreed } from './vote.js';
 
 const app = document.getElementById('app');
 const nav = document.getElementById('nav');
@@ -79,7 +80,10 @@ function scheduleRender() {
   });
 }
 onChange(scheduleRender);
-window.addEventListener('rb:sheet-closed', () => { if (pending) scheduleRender(); });
+// Haben die anderen inzwischen zugestimmt? Zeigen, sobald kein Fenster offen ist
+const agreed = () => { if (S.fresh && S.data && !overlayOpen()) checkAgreed(); };
+onChange(() => agreed());
+window.addEventListener('rb:sheet-closed', () => { if (pending) scheduleRender(); agreed(); });
 
 // Klicks zentral verteilen
 document.addEventListener('click', (e) => {

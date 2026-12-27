@@ -27,6 +27,7 @@ export async function refresh() {
   const seen = changes;
   const d = await api('/trip');
   S.offlineSince = null;
+  S.fresh = true; // ab hier zählt der Stand vom Server, nicht mehr der gespeicherte
   if (S.data && (pending || seen !== changes)) { refreshSoon(); return d; }
   // nur neu zeichnen, wenn sich wirklich etwas geändert hat
   const j = JSON.stringify(d);

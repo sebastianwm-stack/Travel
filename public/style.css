@@ -453,6 +453,10 @@ details.edit .form { margin-top: 10px; }
 .match-in { background: var(--lime); color: var(--ink); border-radius: 28px; padding: 26px 28px; text-align: center; display: grid; gap: 8px; justify-items: center; transform: rotate(-3deg); box-shadow: 6px 6px 0 var(--ink); max-width: 300px; }
 .match-st { font-size: 46px; font-weight: 800; letter-spacing: -0.04em; }
 .match-in b { font-size: 20px; }
+.match-in.soft { background: #FF8AD1; }
+.match-in ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.match-in li b { font-size: 17px; }
+#match.pass { pointer-events: none; background: none; }
 .avs.big .av { width: 34px; height: 34px; font-size: 13px; border-color: var(--lime); }
 
 /* ---------- Einladung ---------- */
