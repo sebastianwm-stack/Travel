@@ -1,8 +1,8 @@
 // Wiederverwendbare Bausteine: Kopf mit Skyline, Ortskarten, Tageschips, Sticker.
 import { esc, ICON, avatar, fmtChip } from './ui.js';
 import { CATS } from './themes.js';
-import { S, heartsOf, iHeart, commentsOf, trip, member, whenLabel, steps, myVote, isLater } from './state.js';
-import { VOTES, LATER, LATER_LABEL } from './votes.js';
+import { S, heartsOf, iHeart, commentsOf, trip, member, whenLabel, steps, myVote, isLater, mustList } from './state.js';
+import { VOTES, MUST_MAX, LATER, LATER_LABEL } from './votes.js';
 import { themeFor, skylineSVG } from './themes.js';
 import { fileUrl } from './api.js';
 import { illusFor } from './illus.js';
@@ -116,7 +116,7 @@ const voteState = (id) => myVote(id) || (isLater(id) ? LATER : 0);
 export const laterButton = (id, on, act) => `<button class="vote later ${on ? 'on' : ''}" data-act="${act}" data-id="${id}" data-v="${LATER}" aria-pressed="${on}">${ICON.later}<span>${LATER_LABEL}</span></button>`;
 // Die Knöpfe zum Abstimmen, überall gleich. act: Aktion beim Antippen
 export function voteButtons(id, mine, act = 'vote', later = false) {
-  return `<div class="votes" role="group" aria-label="Abstimmen">${[-1, LATER, 1, 2].map((v) => (v === LATER ? laterButton(id, later, act) : `<button class="vote ${VOTE_CLS[v]} ${mine === v ? 'on' : ''}" data-act="${act}" data-id="${id}" data-v="${v}" aria-pressed="${mine === v}">${VOTE_ICON[v]}<span>${VOTES[v]}</span></button>`)).join('')}</div>`;
+  return `<div class="votes" role="group" aria-label="Abstimmen">${[-1, LATER, 1, 2].map((v) => (v === LATER ? laterButton(id, later, act) : `<button class="vote ${VOTE_CLS[v]} ${mine === v ? 'on' : ''}" data-act="${act}" data-id="${id}" data-v="${v}" aria-pressed="${mine === v}">${VOTE_ICON[v]}<span>${VOTES[v]}</span>${v === 2 ? `<i aria-label="${mustList().length} von ${MUST_MAX} vergeben">${mustList().length}/${MUST_MAX}</i>` : ''}</button>`)).join('')}</div>`;
 }
 
 export function ideaCard(p) {

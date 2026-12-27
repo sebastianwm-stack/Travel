@@ -1,7 +1,7 @@
 // Ideen bewerten, Karte für Karte: drei Stufen (vote.js) oder Herzen, dann gibt es ein Match, wenn alle wollen.
 import { esc, ICON, avatar, toast } from './ui.js';
-import { S, me, member, pool, heartsOf, iHeart, mutate, localHeart, commentsOf, steps, votesOf, myVote, place, localVote, isLater } from './state.js';
-import { castVote, mustList } from './vote.js';
+import { S, me, member, pool, heartsOf, iHeart, mutate, localHeart, commentsOf, steps, votesOf, myVote, place, localVote, isLater, mustList } from './state.js';
+import { castVote } from './vote.js';
 import { MUST_MAX, LATER, parseVote } from './votes.js';
 import { CATS } from './themes.js';
 import { register, areaOf, photo, mapsUrl, blurbHTML, voteButtons, laterButton } from './components.js';

@@ -19,10 +19,15 @@ export function setData(d, { cache = true } = {}) {
 export const onChange = (fn) => S.listeners.add(fn);
 
 let lastJSON = '';
+// Eigene Änderungen gehen vor: Eine Antwort, die davor losgeschickt wurde, ist veraltet und wird verworfen
+let changes = 0, pending = 0;
+let queue = Promise.resolve();
 let locateChecks = 0;
 export async function refresh() {
+  const seen = changes;
   const d = await api('/trip');
   S.offlineSince = null;
+  if (S.data && (pending || seen !== changes)) { refreshSoon(); return d; }
   // nur neu zeichnen, wenn sich wirklich etwas geändert hat
   const j = JSON.stringify(d);
   if (j !== lastJSON || !S.data) { lastJSON = j; setData(d); }
@@ -42,9 +47,18 @@ export function refreshSoon(ms = 400) {
 export async function mutate(path, opts, local) {
   if (local && S.data) {
     local(S.data);
+    changes++; pending++;
+    lastJSON = ''; // auch wenn der Server ablehnt, gilt danach wieder sein Stand
     S.listeners.forEach((fn) => fn());
-    try { const r = await api(path, opts); refreshSoon(); return r; }
-    catch (e) { refreshSoon(0); throw e; }
+    let wait = 400;
+    try {
+      // inOrder: nacheinander schicken, damit die letzte Stimme auch zuletzt ankommt
+      if (!opts.inOrder) return await api(path, opts);
+      const job = queue.then(() => api(path, opts));
+      queue = job.catch(() => {});
+      return await job;
+    } catch (e) { wait = 0; throw e; }
+    finally { changes++; pending--; refreshSoon(wait); }
   }
   const r = await api(path, opts);
   await refresh().catch(() => {});
@@ -120,6 +134,8 @@ export function votesOf(placeId) {
 }
 export const isLater = (placeId) => (S.data.laters || []).includes(placeId);
 export const myVote = (placeId) => votesOf(placeId).get(S.data.me.id) || 0;
+// Wie oft ich "Unbedingt" vergeben habe (auch für schon geplante Orte), immer aus den aktuellen Stimmen
+export const mustList = () => S.data.places.filter((p) => myVote(p.id) === 2);
 const ids = () => S.data.members.map((m) => m.id);
 export const standFor = (p) => standOf(votesOf(p.id), ids(), p.decision);
 export const scoreOf = (p) => (steps() ? (myVote(p.id) ? weightOf(votesOf(p.id), ids(), p.decision) ?? -1 : 0) : heartsOf(p.id).length);

@@ -1,11 +1,10 @@
 // Abstimmen in drei Stufen: Stimme abgeben, "Unbedingt" tauschen, gemeinsame Liste "Wir".
 import { esc, ICON, toast, openSheet, closeSheet, fmtChip } from './ui.js';
-import { S, me, member, mutate, votesOf, myVote, standFor, scoreOf, localVote, localPlace, place } from './state.js';
+import { S, me, member, mustList, mutate, votesOf, myVote, standFor, scoreOf, localVote, localPlace, place } from './state.js';
 import { register, photo, areaOf } from './components.js';
 import { VOTES, STAND, MUST_MAX } from './votes.js';
 
-export const mustList = () => S.data.places.filter((p) => myVote(p.id) === 2);
-const send = (id, vote) => mutate(`/places/${id}/vote`, { method: 'POST', body: { vote } }, localVote(id, vote));
+const send = (id, vote) => mutate(`/places/${id}/vote`, { method: 'POST', body: { vote }, inOrder: true }, localVote(id, vote));
 
 // Gibt true zurück, wenn die Stimme zählt. Sind alle "Unbedingt" vergeben, lässt sich eins tauschen.
 export async function castVote(id, vote) {
