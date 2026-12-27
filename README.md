@@ -6,10 +6,10 @@ Gestaltung: "Sticker-Board". Warmes Papier, eine kräftige Kopfzeile mit Skyline
 
 ## Was drin ist
 
-- **Heute:** Vor der Reise ein Countdown, die Tage als Stories, ein Stapel Ideen zum Swipen, die Lieblinge der Bande und was die anderen zuletzt eingetragen haben. Während der Reise der nächste Stopp und Nachrichten an alle, zum Beispiel ein Treffpunkt.
+- **Heute:** Vor der Reise ein Countdown, die Tage als Stories, ein Stapel Ideen zum Abstimmen, die Lieblinge der Bande und was die anderen zuletzt eingetragen haben. Während der Reise der nächste Stopp und Nachrichten an alle, zum Beispiel ein Treffpunkt.
 - **Stories:** Jeder Tag ist eine Folge von Vollbild-Seiten, eine pro Stopp, in der Farbe der Kategorie. Tippen blättert weiter, nach unten wischen schließt.
 - **Plan:** Der Tag als Route auf einer Vektorkarte (OpenFreeMap, flacher, bunter Stil in den App-Farben), darunter die Stopps als wischbare Karten. Die Karte folgt der Karte im Karussell. Ideen ohne Tag liegen blass im Hintergrund, damit man sieht, was in der Nähe ist. Wer lieber liest, schaltet auf Liste um. Mit **Vorschlag** verteilt die App Ideen ohne Tag so, dass nahe Orte am selben Tag landen und Ideen mit vielen Herzen zuerst drankommen; am Anreisetag beginnt der Vorschlag abends.
-- **Ideen swipen:** Nach rechts heißt will ich (Herz), nach links eher nicht. Wenn alle ein Herz vergeben haben, gibt es ein Match. Daneben die Ansicht **Alle** mit Suche und Kategorien.
+- **Ideen bewerten:** Zu zweit in drei Stufen (Unbedingt, Wär schön, Ohne mich), daraus entsteht unter **Wir** die gemeinsame Liste. In Gruppen mit Herzen, haben alle eins vergeben, gibt es ein Match. Daneben die Ansicht **Alle** mit Suche und Kategorien.
 - **Neue Ideen:** per Google-Maps-Link (Teilen, Link kopieren, einfügen) oder per Name.
 - **Google-Maps-Liste:** Unter Ideen → Alle → Abgleichen versucht die App, eine geteilte Google-Maps-Liste zu lesen. Google bietet dafür keine offizielle Schnittstelle und blockiert die Abfrage von Cloudflare aus im Moment (HTTP 429). Einzelne Orte per Link gehen immer.
 - **Kommentare, Fotos, PDFs:** an jedem Ort und jedem Tag. Fotos werden vor dem Hochladen verkleinert, höchstens 20 MB pro Datei.
@@ -39,7 +39,7 @@ server/plan.js        Tagesvorschlag (Entfernungen, Herzen)
 server/ai.js          Reisebegleiter
 server/briefing.js    Abendbriefing per Cron
 server/push.js        Web Push (VAPID + Verschlüsselung nach RFC 8291)
-public/               die App ohne Build-Schritt (plan.js Karte, story.js Stories, swipe.js Swipen), MapLibre unter public/vendor/
+public/               die App ohne Build-Schritt (plan.js Karte, story.js Stories, swipe.js Bewertungskarten, vote.js Abstimmung), MapLibre unter public/vendor/
 dev-server.mjs        lokaler Testserver (D1 über node:sqlite)
 tests/                npm test
 ```

@@ -8,6 +8,7 @@ import { json, isDate } from './util.js';
 import { CATS } from './cats.js';
 import { SLOTS } from './plan.js';
 import { norm } from '../public/js/geo.js';
+import { VOTES, STAND, standOf } from '../public/js/votes.js';
 
 const VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const MAX = 40;
@@ -26,7 +27,7 @@ const ORT = {
 const TOOLS = [
   {
     name: 'reise_ansehen', title: 'Reise ansehen',
-    description: 'Zeigt Reiseziel, Reisetage, Unterkunft und alle Orte mit id, Art, Notiz, Bewertung, Tag und Herzen. Immer zuerst aufrufen, damit nichts doppelt angelegt wird.',
+    description: 'Zeigt Reiseziel, Reisetage, Unterkunft und alle Orte mit id, Art, Notiz, Bewertung, Tag und dem Stand der Abstimmung unter den Mitreisenden. Immer zuerst aufrufen, damit nichts doppelt angelegt wird.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
@@ -92,12 +93,15 @@ async function run(name, a, api) {
     const who = new Map(t.members.map((m) => [m.id, m.name]));
     const hearts = new Map();
     for (const [p, m] of t.hearts) if (who.has(m)) hearts.set(p, [...(hearts.get(p) || []), who.get(m)]);
+    const steps = t.trip.voting === 'stufen';
+    const votes = new Map(t.places.map((p) => [p.id, new Map()]));
+    if (steps) { for (const [p, m, l] of t.hearts) votes.get(p)?.set(m, l); for (const [p, m] of t.nopes) votes.get(p)?.set(m, -1); }
     return {
       reise: t.trip.name, ziel: t.trip.dest, tage: t.trip.days, unterkunft: t.trip.hotel?.name || null,
       orte: t.places.map((p) => ({
         id: p.id, name: p.title, gegend: p.area || undefined, art: p.cat, notiz: p.note || undefined, tag: p.day || undefined, abschnitt: p.slot || undefined,
         bewertung: p.blurb ? { urteil: Object.keys(URTEIL).find((k) => URTEIL[k] === p.blurbV) || 'wenn_es_passt', kurzinfo: p.blurb, von: p.blurbBy || 'eingebaute KI der App' } : undefined,
-        gebucht: p.booked || undefined, auf_der_karte: p.lat !== null, herzen: hearts.get(p.id),
+        gebucht: p.booked || undefined, auf_der_karte: p.lat !== null, ...(steps ? { stand: STAND[standOf(votes.get(p.id), [...who.keys()], p.decision)], stimmen: votes.get(p.id).size ? Object.fromEntries([...votes.get(p.id)].filter(([m]) => who.has(m)).map(([m, v]) => [who.get(m), VOTES[v]])) : undefined } : { herzen: hearts.get(p.id) }),
       })),
     };
   }

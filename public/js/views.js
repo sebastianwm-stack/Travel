@@ -1,12 +1,13 @@
 // Hauptansichten: Heute, Ideen, Infos. Der Plan liegt in plan.js. Klicks laufen über data-act.
 import { esc, ICON, avatar, fmtChip, fmtShort, weekday, dayNum, monthName, ago, toast, openSheet, closeSheet } from './ui.js';
-import { S, trip, me, member, place, stopsOf, pool, phase, heartsOf, mutate, commentsOf, frame, matchPlaces } from './state.js';
+import { S, trip, me, member, place, stopsOf, pool, phase, heartsOf, mutate, commentsOf, frame, matchPlaces, steps, myVote, standFor, scoreOf } from './state.js';
+import { wirHTML } from './vote.js';
 import { weatherInfo, weatherLine } from './weather.js';
 import { saveOffline, offlineInfo, offlineSupported } from './offline.js';
 import { hero, stopCard, ideaCard, sticker, avatars, empty, register, photo, resolveImages, actions } from './components.js';
 import { showLink } from './sheets.js';
 import { storyRing, openStory } from './story.js';
-import { deck, swipeHTML, mountSwipe } from './swipe.js';
+import { deck, swipeHTML, moveNopes } from './swipe.js';
 import { CATS, CAT_NAMES, THEMES } from './themes.js';
 import { api, getToken } from './api.js';
 import { liveSearch, resultHTML } from './search.js';
@@ -95,19 +96,24 @@ function swipeTeaser() {
   const c = CATS[next.cat] || CATS.Sehen;
   return `<button class="teaser" data-act="goSwipe" style="--bg:${c.bg};--fg:${c.fg}">
     <span class="teaser-stack" aria-hidden="true"><i></i><i></i><i></i></span>
-    <span class="teaser-t"><b>${n} Ideen warten auf dein Urteil</b><small>Nach rechts heißt will ich, nach links eher nicht</small></span>
+    <span class="teaser-t"><b>${n} Ideen warten auf dein Urteil</b><small>${steps() ? 'Unbedingt, wär schön oder ohne dich?' : 'Will ich oder eher nicht?'}</small></span>
     <span class="teaser-go">Los</span></button>`;
 }
 
+const favCard = (p, h, all = false) => `<button class="fav has-ph" data-act="openPlace" data-id="${p.id}" style="--bg:${(CATS[p.cat] || CATS.Sehen).bg};--fg:${(CATS[p.cat] || CATS.Sehen).fg}">${photo(p, 'fav-ph')}
+      ${all ? '<span class="fav-m">alle</span>' : ''}<b>${esc(shortTitle(p.title))}</b><span class="avs xs">${h.map((m) => avatar(m)).join('')}</span>
+      ${p.day ? `<small>${fmtChip(p.day)}</small>` : '<small>noch ohne Tag</small>'}</button>`;
 function favorites() {
+  if (steps()) {
+    const l = S.data.places.filter((p) => myVote(p.id) && standFor(p) === 'ja').sort((a, b) => scoreOf(b) - scoreOf(a));
+    return l.length ? `<section class="block"><div class="block-h"><h2>Machen wir</h2></div><div class="favs">${l.slice(0, 10).map((p) => favCard(p, [])).join('')}</div></section>` : '';
+  }
   const n = S.data.members.length;
   const ranked = S.data.places.map((p) => ({ p, h: heartsOf(p.id) })).filter((x) => x.h.length >= 2)
     .sort((a, b) => b.h.length - a.h.length || a.p.title.localeCompare(b.p.title, 'de')).slice(0, 8);
   if (!ranked.length) return '';
   return `<section class="block"><div class="block-h"><h2>Lieblinge der Bande</h2></div>
-    <div class="favs">${ranked.map(({ p, h }) => `<button class="fav has-ph" data-act="openPlace" data-id="${p.id}" style="--bg:${(CATS[p.cat] || CATS.Sehen).bg};--fg:${(CATS[p.cat] || CATS.Sehen).fg}">${photo(p, 'fav-ph')}
-      ${h.length === n ? '<span class="fav-m">alle</span>' : ''}<b>${esc(shortTitle(p.title))}</b><span class="avs xs">${h.map((m) => avatar(m)).join('')}</span>
-      ${p.day ? `<small>${fmtChip(p.day)}</small>` : '<small>noch ohne Tag</small>'}</button>`).join('')}</div></section>`;
+    <div class="favs">${ranked.map(({ p, h }) => favCard(p, h, h.length === n)).join('')}</div></section>`;
 }
 
 function newsBlock() {
@@ -141,9 +147,11 @@ function announceBlock() {
 
 // ---------- IDEEN ----------
 export function viewIdeas() {
-  if (!ui.ideasMode) ui.ideasMode = deck().length ? 'swipen' : 'alle';
-  const seg = `<div class="seg" role="group" aria-label="Ansicht"><button class="${ui.ideasMode === 'swipen' ? 'on' : ''}" data-act="ideasMode" data-m="swipen">Swipen</button><button class="${ui.ideasMode === 'alle' ? 'on' : ''}" data-act="ideasMode" data-m="alle">Alle</button></div>`;
-  const top = `<div class="top"><h1>Ideen</h1><div class="top-r">${seg}<button class="icon solid" data-act="addIdea" aria-label="Neue Idee">${ICON.plus}</button></div></div>`;
+  if (!ui.ideasMode) ui.ideasMode = deck().length ? 'swipen' : steps() ? 'wir' : 'alle';
+  if (ui.ideasMode === 'wir' && !steps()) ui.ideasMode = 'alle';
+  const seg = `<div class="seg" role="group" aria-label="Ansicht"><button class="${ui.ideasMode === 'swipen' ? 'on' : ''}" data-act="ideasMode" data-m="swipen">Abstimmen</button>${steps() ? `<button class="${ui.ideasMode === 'wir' ? 'on' : ''}" data-act="ideasMode" data-m="wir">Wir</button>` : ''}<button class="${ui.ideasMode === 'alle' ? 'on' : ''}" data-act="ideasMode" data-m="alle">Alle</button></div>`;
+  const top = `<div class="top"><h1>Ideen</h1><div class="top-r">${steps() ? '' : seg}<button class="icon solid" data-act="addIdea" aria-label="Neue Idee">${ICON.plus}</button></div></div>${steps() ? `<div class="seg-row">${seg}</div>` : ''}`;
+  if (ui.ideasMode === 'wir') return `${top}<div class="page">${wirHTML(deck().length)}</div>`;
   if (ui.ideasMode === 'swipen') return `${top}<div class="page">${swipeHTML()}</div>`;
 
   const t = trip();
@@ -170,8 +178,8 @@ export function viewIdeas() {
 // Liste für "Alle": beim Suchen über alle Orte (auch geplante, jede Kategorie), sonst nach Filter
 function ideasList(base) {
   if (ui.q.trim()) return matchPlaces(ui.q);
-  return base.filter((p) => (ui.cat === 'Alle' || (ui.cat === 'Meine' ? heartsOf(p.id).some((m) => m.id === me().id) : p.cat === ui.cat)))
-    .sort((a, b) => heartsOf(b.id).length - heartsOf(a.id).length || a.title.localeCompare(b.title, 'de'));
+  return base.filter((p) => (ui.cat === 'Alle' || (ui.cat === 'Meine' ? (steps() ? myVote(p.id) > 0 : heartsOf(p.id).some((m) => m.id === me().id)) : p.cat === ui.cat)))
+    .sort((a, b) => scoreOf(b) - scoreOf(a) || a.title.localeCompare(b.title, 'de'));
 }
 function ideasResults(list, q) {
   if (!list.length) return empty('Nichts gefunden', q ? 'Nichts in euren Orten. Über das Plus oben suchst du in ganz New York und legst den Ort neu an.' : 'Hier landen alle Orte, die noch keinen Tag haben.');
@@ -345,6 +353,7 @@ export function viewInfos() {
         <label>Reiseziel<input name="dest" value="${esc(t.dest)}"></label>
         <div class="two"><label>Von<input type="date" name="start" value="${esc(t.start || '')}"></label><label>Bis<input type="date" name="end" value="${esc(t.end || '')}"></label></div>
         <label>Gestaltung<select name="theme">${Object.entries(THEMES).map(([k, v]) => `<option value="${k}" ${k === t.theme ? 'selected' : ''}>${v.label}</option>`).join('')}</select></label>
+        <label>Abstimmen<select name="voting"><option value="stufen" ${t.voting === 'stufen' ? 'selected' : ''}>Drei Stufen (gut zu zweit)</option><option value="herz" ${t.voting === 'stufen' ? '' : 'selected'}>Herzen (für Gruppen)</option></select></label>
         <label>Zeitzone am Ziel<input name="tz" value="${esc(t.tz)}"></label>
         <label>Briefing um (Uhr)<input name="briefingHour" type="number" min="0" max="23" value="${t.briefingHour}"></label>
         <button class="btn primary">Speichern</button>
@@ -355,7 +364,7 @@ export function viewInfos() {
 
 export function mountView(root, name) {
   resolveImages(root);
-  if (name === 'ideen') mountSwipe(root);
+  if (name === 'ideen') moveNopes();
   const search = root.querySelector('[data-search]');
   // beim Tippen nur die Treffer neu zeichnen, nicht das Suchfeld (sonst schließt sich auf dem iPhone die Tastatur)
   if (search) search.addEventListener('input', () => {
@@ -495,7 +504,7 @@ register({
 
 // Ideen auswählen und auf einen Tag legen
 function pickFromPool(day) {
-  const list = pool().sort((a, b) => heartsOf(b.id).length - heartsOf(a.id).length || a.title.localeCompare(b.title, 'de'));
+  const list = pool().sort((a, b) => scoreOf(b) - scoreOf(a) || a.title.localeCompare(b.title, 'de'));
   const sheet = openSheet(`<div class="sh-head"><h2>Auf ${fmtShort(day)} legen</h2><button class="icon" data-close aria-label="Schließen">${ICON.close}</button></div>
     <input class="search" type="search" placeholder="Suchen …" data-q aria-label="Ideen durchsuchen">
     <div class="picklist">${list.map((p) => `<label class="sug" data-name="${esc((p.title + ' ' + p.area).toLowerCase())}"><input type="checkbox" value="${p.id}">${sticker(p.cat, 'sm')}<b>${esc(p.title)}</b>${avatars(heartsOf(p.id), 'xs')}</label>`).join('')}</div>

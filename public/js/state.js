@@ -3,6 +3,7 @@ import { api, cacheState } from './api.js';
 import { todayIn, daysBetween } from './ui.js';
 import { frameOf } from './frame.js';
 import { norm } from './geo.js';
+import { standOf, weightOf } from './votes.js';
 
 export const S = {
   data: null,        // Antwort von /api/trip
@@ -55,7 +56,14 @@ export const localPlace = (id, fields) => (d) => { const p = d.places.find((x) =
 export const localHeart = (id) => (d) => {
   const me = d.me.id;
   const i = d.hearts.findIndex(([p, m]) => p === id && m === me);
-  if (i >= 0) d.hearts.splice(i, 1); else d.hearts.push([id, me]);
+  if (i >= 0) d.hearts.splice(i, 1); else d.hearts.push([id, me, 1]);
+};
+export const localVote = (id, vote) => (d) => {
+  const other = ([p, m]) => !(p === id && m === d.me.id);
+  d.hearts = d.hearts.filter(other); d.nopes = (d.nopes || []).filter(other);
+  if (vote > 0) d.hearts.push([id, d.me.id, vote]);
+  if (vote < 0) d.nopes.push([id, d.me.id]);
+  const p = d.places.find((x) => x.id === id); if (p) p.decision = null;
 };
 
 // ---------- Suche in den eigenen Orten ----------
@@ -99,7 +107,22 @@ export const trip = () => S.data.trip;
 export const member = (id) => S.data.members.find((m) => m.id === id);
 export const place = (id) => S.data.places.find((p) => p.id === id);
 
+// Abstimmung in drei Stufen (votes.js), je Reise eingestellt. Sonst zählen Herzen.
+export const steps = () => trip().voting === 'stufen';
+export function votesOf(placeId) {
+  const v = new Map();
+  for (const [p, m, l] of S.data.hearts) if (p === placeId) v.set(m, l || 1);
+  for (const [p, m] of S.data.nopes || []) if (p === placeId) v.set(m, -1);
+  return v;
+}
+export const myVote = (placeId) => votesOf(placeId).get(S.data.me.id) || 0;
+const ids = () => S.data.members.map((m) => m.id);
+export const standFor = (p) => standOf(votesOf(p.id), ids(), p.decision);
+export const scoreOf = (p) => (steps() ? (myVote(p.id) ? weightOf(votesOf(p.id), ids(), p.decision) ?? -1 : 0) : heartsOf(p.id).length);
+
 export function heartsOf(placeId) {
+  // Bei drei Stufen sieht man die anderen erst, wenn man selbst abgestimmt hat
+  if (steps() && !myVote(placeId)) return [];
   return S.data.hearts.filter(([p]) => p === placeId).map(([, m]) => member(m)).filter(Boolean);
 }
 export const iHeart = (placeId) => S.data.hearts.some(([p, m]) => p === placeId && m === S.data.me.id);

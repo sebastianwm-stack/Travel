@@ -747,3 +747,48 @@ test('Kategorie: Google weiß es besser als der Name, bewusst Gewähltes bleibt'
   assert.equal(guessCat('Bao Beispiel'), 'Essen');
   assert.equal(guessCat('Vintage Garden'), 'Shopping');
 });
+
+test('Abstimmung in drei Stufen: Ergebnis, Grenze, Entscheidung und Vorschläge', async () => {
+  const { standOf, MUST_MAX } = await import('../public/js/votes.js');
+  const st = (a, b, d) => standOf(new Map([['a', a], ['b', b]].filter(([, v]) => v)), ['a', 'b'], d);
+  assert.deepEqual([st(2, 2), st(2, 1), st(1, 1), st(2, -1), st(1, -1), st(-1, -1), st(2, 0), st(2, -1, 'getrennt')], ['ja', 'ja', 'zeit', 'reden', 'lassen', 'lassen', 'offen', 'getrennt']);
+
+  const env = { DB: memoryD1(), FILES: new Map() };
+  const call = async (path, { method = 'GET', body, token } = {}) => { const r = await worker.fetch(new Request(`http://x${path}`, { method, headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined }), env); return { status: r.status, ...(await r.json()) }; };
+  const setup = await call('/api/setup', { method: 'POST', body: { trip: { name: 'Lissabon', dest: '', start: '2027-03-01', end: '2027-03-02' }, members: [{ key: 'A', name: 'Ada', role: 'admin' }, { key: 'B', name: 'Bea' }], places: Array.from({ length: 10 }, (_, i) => ({ title: `Ort ${i}`, cat: 'Sehen', lat: 38.71 + i / 1000, lng: -9.13 })) } });
+  const [ada, bea] = setup.links.map((l) => l.token);
+  await call('/api/trip', { method: 'PATCH', token: ada, body: { voting: 'stufen' } });
+  const state = () => call('/api/trip', { token: ada });
+  const ids = (await state()).places.map((p) => p.id);
+  const vote = (token, i, v) => call(`/api/places/${ids[i]}/vote`, { method: 'POST', token, body: { vote: v } });
+
+  for (let i = 0; i < MUST_MAX; i++) assert.equal((await vote(ada, i, 2)).status, 200);
+  assert.equal((await vote(ada, 0, 2)).status, 200, 'dieselbe Stimme noch mal geht');
+  const full = await vote(ada, 8, 2);
+  assert.deepEqual([full.status, full.full], [409, true]);
+  await vote(ada, 7, 1);
+  assert.equal((await vote(ada, 8, 2)).status, 200, 'nach dem Tauschen ist eins frei');
+  assert.equal((await vote(ada, 1, 3)).status, 400);
+  await vote(bea, 0, 1); await vote(bea, 1, -1); await vote(bea, 7, -1);
+  let s = await state();
+  assert.equal(s.hearts.find(([p, , l]) => p === ids[0] && l === 2).length, 3);
+  assert.equal(s.nopes.length, 2);
+
+  // Strittiges und Abgelehntes schlägt die App nicht vor, Entschiedenes schon
+  const drafted = async () => JSON.stringify((await call('/api/plan/draft', { method: 'POST', token: ada, body: {} })).draft);
+  let d = await drafted();
+  assert.ok(d.includes(ids[0]) && !d.includes(ids[1]) && !d.includes(ids[7]));
+  await call(`/api/places/${ids[1]}`, { method: 'PATCH', token: ada, body: { decision: 'ja' } });
+  d = await drafted();
+  assert.ok(d.includes(ids[1]));
+  // neue Stimme hebt die Entscheidung auf, Herz ersetzt "Ohne mich"
+  await vote(bea, 1, -1);
+  assert.equal((await state()).places.find((p) => p.id === ids[1]).decision, null);
+  await call(`/api/places/${ids[1]}/heart`, { method: 'POST', token: bea });
+  assert.equal((await state()).nopes.length, 1);
+
+  const { token } = await call('/api/members', { method: 'POST', token: ada, body: { name: 'Robo', role: 'assistant' } });
+  const r = await call('/mcp', { method: 'POST', token, body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'reise_ansehen', arguments: {} } } });
+  const o = JSON.parse(r.result.content[0].text).orte.find((x) => x.id === ids[0]);
+  assert.deepEqual([o.stand, o.stimmen], ['Machen wir', { Ada: 'Unbedingt', Bea: 'Wär schön' }]);
+});

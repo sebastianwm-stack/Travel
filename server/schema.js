@@ -140,4 +140,7 @@ export const MIGRATIONS = [
   ['CREATE TABLE IF NOT EXISTS member_tokens (token_hash TEXT PRIMARY KEY, member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE, created_at INTEGER NOT NULL)', 'CREATE INDEX IF NOT EXISTS member_tokens_member ON member_tokens(member_id)'],
   // 8: wer die Kurzinfo geschrieben hat (Assistent), leer: die eingebaute KI
   ['ALTER TABLE places ADD COLUMN blurb_by TEXT'],
+  // 9: Abstimmung in drei Stufen (public/js/votes.js): Herz mit Stufe 1 oder 2, "Ohne mich" in nopes, Entscheidung nach dem Reden
+  ["ALTER TABLE trips ADD COLUMN voting TEXT NOT NULL DEFAULT 'herz'", 'ALTER TABLE hearts ADD COLUMN level INTEGER NOT NULL DEFAULT 1', 'ALTER TABLE places ADD COLUMN decision TEXT',
+    'CREATE TABLE IF NOT EXISTS nopes (place_id TEXT NOT NULL REFERENCES places(id) ON DELETE CASCADE, member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE, PRIMARY KEY (place_id, member_id))'],
 ];

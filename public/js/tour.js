@@ -1,8 +1,9 @@
-// Kurzes Mitmach-Tutorial beim ersten Öffnen: wischen, Tag antippen, Vorschlag annehmen.
-// Die Swipe-Karte ist echt: ein Wisch nach rechts vergibt ein Herz.
+// Kurzes Mitmach-Tutorial beim ersten Öffnen: abstimmen, Tag antippen, Vorschlag annehmen.
+// Die Karte ist echt: die Stimme zählt.
 import { esc, ICON, avatar, weekday, dayNum } from './ui.js';
-import { S, me, trip, mutate, heartsOf } from './state.js';
-import { photo, resolveImages, areaOf, actions } from './components.js';
+import { S, me, trip, mutate, heartsOf, steps } from './state.js';
+import { MUST_MAX } from './votes.js';
+import { photo, resolveImages, areaOf, actions, voteButtons } from './components.js';
 import { themeFor, skylineSVG, CATS } from './themes.js';
 import { deck } from './swipe.js';
 import { storyRing } from './story.js';
@@ -71,12 +72,12 @@ function draw() {
   } else if (step === 1) {
     const p = deck()[0] || S.data.places.find((x) => !x.day);
     const c = p ? CATS[p.cat] || CATS.Sehen : CATS.Sehen;
-    body = `<div class="tour-txt"><small>1 von 4</small><h2>Ideen swipen</h2><p>Wisch die Karte nach rechts, wenn du hinwillst, nach links, wenn nicht. Probier es aus.</p></div>
+    body = `<div class="tour-txt"><small>1 von 4</small><h2>Ideen bewerten</h2><p>${steps() ? `Sag zu jedem Ort, wie gern du hinwillst. "Unbedingt" hast du nur ${MUST_MAX} Mal, also nimm es für die Orte, die dir am wichtigsten sind.` : 'Tipp an, ob du hinwillst oder eher nicht.'} Probier es aus.</p></div>
       ${p ? `<div class="tour-swipe"><article class="swcard demo" data-id="${p.id}" style="--bg:${c.bg};--fg:${c.fg};--d:0">
         <div class="sw-top with-ph">${photo(p, 'sw-ph')}</div>
         <div class="sw-title"><h2>${esc(p.title)}</h2>${areaOf(p) ? `<p>${esc(areaOf(p))}</p>` : ''}</div>
-        <span class="stamp yes">Will ich</span><span class="stamp no">Eher nicht</span></article></div>
-        <div class="tour-arrows"><span>← eher nicht</span><span>will ich →</span></div>` : '<button class="btn primary big" data-next>Weiter</button>'}`;
+        </article></div>
+        ${steps() ? voteButtons(p.id, 0, '') : `<div class="votes two"><button class="vote no" data-v="-1">${ICON.close}<span>Eher nicht</span></button><button class="vote nice" data-v="1">${ICON.heartFill}<span>Will ich</span></button></div>`}` : '<button class="btn primary big" data-next>Weiter</button>'}`;
   } else if (step === 2) {
     body = `<div class="tour-txt"><small>2 von 4</small><h2>Tage als Stories</h2><p>Auf Heute steht jeder Tag als Kreis. Antippen und durch die Stopps blättern. Tipp einen an.</p></div>
       <div class="rings tour-rings">${t.days.slice(0, 4).map((d) => storyRing(d).replace('data-act="story"', 'data-tour-ring').replace('data-act="gotoDay"', 'data-tour-ring')).join('')}</div>`;
@@ -95,7 +96,7 @@ function draw() {
     body = `<div class="tour-txt"><small>4 von 4</small><h2>Und sonst?</h2>
       <p>Im Plan hat jeder Tag Notizen, jeder Ort Notizen und Fotos. Und unten am Bildschirm hilft der Reiseberater, wenn du nicht weiterweißt.</p></div>
       ${pushState() === 'off' ? `<div class="tour-push"><p><b>Benachrichtigungen?</b> Dann erfährst du, wenn jemand eine Notiz schreibt, und bekommst abends den Plan für morgen.</p><button class="btn" data-push>${ICON.bell}Einschalten</button></div>` : ''}
-      <button class="btn primary big" data-go>Los, Ideen swipen</button><button class="btn ghost wide" data-done>Erst mal umschauen</button>`;
+      <button class="btn primary big" data-go>Los, abstimmen</button><button class="btn ghost wide" data-done>Erst mal umschauen</button>`;
   }
   el.innerHTML = `<div class="tour-in"><div class="tour-top"><span class="tour-dots">${dots}</span><button class="link" data-done>Überspringen</button></div>${body}</div>`;
   resolveImages(el);
@@ -110,30 +111,11 @@ function draw() {
   el.querySelector('[data-go]')?.addEventListener('click', () => finish(true));
   el.querySelectorAll('[data-tour-ring]').forEach((b) => b.addEventListener('click', () => { b.classList.add('pop'); setTimeout(next, 350); }));
   const card = el.querySelector('.swcard.demo');
-  if (card) dragDemo(card);
-}
-
-function dragDemo(card) {
-  let sx = 0, dx = 0, on = false;
-  card.addEventListener('pointerdown', (e) => { on = true; sx = e.clientX; card.setPointerCapture(e.pointerId); card.style.transition = 'none'; });
-  card.addEventListener('pointermove', (e) => {
-    if (!on) return;
-    dx = e.clientX - sx;
-    card.style.transform = `translateX(${dx}px) rotate(${dx / 18}deg)`;
-    card.classList.toggle('show-yes', dx > 40);
-    card.classList.toggle('show-no', dx < -40);
-  });
-  const end = async () => {
-    if (!on) return;
-    on = false;
-    if (Math.abs(dx) < 100) { card.style.transition = 'transform .2s ease-out'; card.style.transform = ''; card.classList.remove('show-yes', 'show-no'); return; }
-    const yes = dx > 0;
-    card.style.transition = 'transform .3s ease-in, opacity .3s';
-    card.style.transform = `translateX(${yes ? 500 : -500}px) rotate(${yes ? 22 : -22}deg)`;
-    card.style.opacity = '0';
-    if (yes && !heartsOf(card.dataset.id).some((m) => m.id === me().id)) mutate(`/places/${card.dataset.id}/heart`, { method: 'POST' }).catch(() => {});
-    setTimeout(next, 320);
-  };
-  card.addEventListener('pointerup', end);
-  card.addEventListener('pointercancel', end);
+  el.querySelectorAll('.vote').forEach((b) => b.addEventListener('click', () => {
+    const id = card.dataset.id, v = Number(b.dataset.v);
+    if (steps()) mutate(`/places/${id}/vote`, { method: 'POST', body: { vote: v } }).catch(() => {});
+    else if (v > 0 && !heartsOf(id).some((m) => m.id === me().id)) mutate(`/places/${id}/heart`, { method: 'POST' }).catch(() => {});
+    b.classList.add('on');
+    setTimeout(next, 350);
+  }));
 }

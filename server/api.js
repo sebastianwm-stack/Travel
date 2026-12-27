@@ -12,6 +12,7 @@ import { syncTrip, resolveUrl, importList, parseList, listIdFromUrl } from './ma
 import { locatePlaces, needsLocate, regionOut, searchExact } from './geo.js';
 import { ask, askStream } from './ai.js';
 import { norm } from '../public/js/geo.js';
+import { MUST_MAX, weightOf } from '../public/js/votes.js';
 import { briefingFor } from './briefing.js';
 import { validEndpoint, pushReady, pushToTrip, sendPushVerbose } from './push.js';
 
@@ -29,7 +30,7 @@ export const viaMcp = new WeakSet();
 const newMcpToken = () => `mcp_${newToken()}`;
 
 // Person und Reise mit einer einzigen Abfrage (jede Datenbank-Runde kostet Zeit)
-const TRIP_COLS = ['id', 'name', 'dest', 'theme', 'start', 'end', 'tz', 'home_tz', 'maps_url', 'maps_synced_at', 'briefing_hour', 'last_briefing', 'created_at', 'hotel', 'gkey', 'region'];
+const TRIP_COLS = ['id', 'name', 'dest', 'theme', 'start', 'end', 'tz', 'home_tz', 'maps_url', 'maps_synced_at', 'briefing_hour', 'last_briefing', 'created_at', 'hotel', 'gkey', 'region', 'voting'];
 const TRIP_JSON = `json_object(${TRIP_COLS.map((c) => `'${c}', t."${c}"`).join(', ')})`;
 async function auth(request, env, ctx) {
   const h = request.headers.get('authorization') || '';
@@ -58,15 +59,16 @@ async function loadState(env, trip) {
     q('SELECT * FROM comments WHERE trip_id = ? ORDER BY created_at'),
     q('SELECT * FROM items WHERE trip_id = ? ORDER BY ord'),
     q('SELECT * FROM files WHERE trip_id = ?'),
+    q('SELECT n.* FROM nopes n JOIN places p ON p.id = n.place_id WHERE p.trip_id = ?'),
   ]);
-  const [members, places, hearts, comments, items, files] = res.map((r) => r.results || []);
+  const [members, places, hearts, comments, items, files, nopes] = res.map((r) => r.results || []);
   const helpers = new Set(members.filter((m) => m.role === 'assistant').map((m) => m.id));
-  return { members: members.filter((m) => !helpers.has(m.id)), assistants: members.filter((m) => helpers.has(m.id)), places, hearts: hearts.filter((h) => !helpers.has(h.member_id)), comments, items, files };
+  return { members: members.filter((m) => !helpers.has(m.id)), assistants: members.filter((m) => helpers.has(m.id)), places, hearts: hearts.filter((h) => !helpers.has(h.member_id)), nopes: nopes.filter((h) => !helpers.has(h.member_id)), comments, items, files };
 }
 
 function tripOut(trip) {
   const { id, name, dest, theme, start, end, tz, home_tz, maps_url, maps_synced_at, briefing_hour } = trip;
-  return { id, name, dest, theme, start, end, tz, homeTz: home_tz, mapsUrl: maps_url, mapsSyncedAt: maps_synced_at, briefingHour: briefing_hour, days: daysOf(trip), hotel: safeJSON(trip.hotel || 'null', null), region: regionOut(trip), google: Boolean(trip.gkey || trip.genv) };
+  return { id, name, dest, theme, start, end, tz, homeTz: home_tz, mapsUrl: maps_url, mapsSyncedAt: maps_synced_at, briefingHour: briefing_hour, voting: trip.voting === 'stufen' ? 'stufen' : 'herz', days: daysOf(trip), hotel: safeJSON(trip.hotel || 'null', null), region: regionOut(trip), google: Boolean(trip.gkey || trip.genv) };
 }
 
 // google: ohne Schlüssel gehen keine Google-Daten an die App (Fotos laden dann nicht, Öffnungszeiten veralten).
@@ -74,7 +76,7 @@ function tripOut(trip) {
 function placeOut(p, google, assistants = []) {
   return {
     id: p.id, title: p.title, area: p.area, cat: p.cat, note: p.note, lat: p.lat, lng: p.lng, approx: !!p.approx,
-    slot: p.slot || null, url: p.url, image: p.image, imageCredit: safeJSON(p.image_credit || 'null', null), imageTried: !!p.image_tried, source: p.source, day: p.day, time: p.time, ord: p.ord, booked: !!p.booked, hours: p.hours,
+    slot: p.slot || null, url: p.url, image: p.image, imageCredit: safeJSON(p.image_credit || 'null', null), imageTried: !!p.image_tried, source: p.source, day: p.day, time: p.time, ord: p.ord, booked: !!p.booked, hours: p.hours, decision: p.decision || null,
     createdBy: p.created_by, createdAt: p.created_at, updatedAt: p.updated_at,
     g: google ? gOut(p) : null, gTried: !!p.gtried, blurb: p.blurb || null, blurbV: p.blurb_v || null,
     blurbBy: (p.blurb_by && assistants.find((a) => a.id === p.blurb_by)?.name) || null,
@@ -268,7 +270,8 @@ export async function handleApi(request, env, url, ctx) {
       members: s.members.map(publicMember),
       ...(isAdmin ? { assistants: s.assistants.map(publicMember) } : {}),
       places: s.places.map((p) => placeOut(p, Boolean(googleKey(env, trip)), s.assistants)),
-      hearts: s.hearts.map((h) => [h.place_id, h.member_id]),
+      hearts: s.hearts.map((h) => [h.place_id, h.member_id, h.level]),
+      nopes: s.nopes.map((h) => [h.place_id, h.member_id]),
       comments: s.comments.map((c) => ({ id: c.id, target: c.target, by: c.member_id, body: c.body, file: c.file_id, at: c.created_at, ai: s.assistants.find((a) => a.id === c.member_id)?.name })),
       items: s.items.map(itemOut),
       files: Object.fromEntries(s.files.map((f) => [f.id, { name: f.name, type: f.type, size: f.size, by: f.member_id }])),
@@ -289,6 +292,7 @@ export async function handleApi(request, env, url, ctx) {
     if ('start' in b && isDate(b.start)) f.start = b.start;
     if ('end' in b && isDate(b.end)) f.end = b.end;
     if ('tz' in b) f.tz = str(b.tz, 60) || trip.tz;
+    if (['stufen', 'herz'].includes(b.voting)) f.voting = b.voting;
     if ('mapsUrl' in b) f.maps_url = str(b.mapsUrl, 500);
     if ('briefingHour' in b && Number.isInteger(b.briefingHour) && b.briefingHour >= 0 && b.briefingHour <= 23) f.briefing_hour = b.briefingHour;
     if ('gkey' in b) {
@@ -365,6 +369,7 @@ export async function handleApi(request, env, url, ctx) {
       if ('ord' in b && num(b.ord) !== null) f.ord = num(b.ord);
       if ('booked' in b) f.booked = b.booked ? 1 : 0;
       if ('hours' in b) f.hours = num(b.hours);
+      if ('decision' in b) f.decision = ['ja', 'getrennt', 'lassen'].includes(b.decision) ? b.decision : null;
       if ('url' in b) f.url = str(b.url, 1000);
       if ('image' in b) {
         const img = str(b.image, 1000);
@@ -395,7 +400,30 @@ export async function handleApi(request, env, url, ctx) {
     if (removed) return json({ hearted: false });
     const added = await env.DB.prepare('INSERT OR IGNORE INTO hearts (place_id, member_id) SELECT id, ? FROM places WHERE id = ? AND trip_id = ? RETURNING place_id').bind(me.id, m[1], trip.id).first();
     if (!added) return fail(404, 'Ort nicht gefunden.');
+    await env.DB.prepare('DELETE FROM nopes WHERE place_id = ? AND member_id = ?').bind(m[1], me.id).run();
     return json({ hearted: true });
+  }
+
+  // --- Abstimmung in drei Stufen: 2 Unbedingt, 1 Wär schön, -1 Ohne mich, 0 zurücknehmen ---
+  if ((m = path.match(/^\/places\/([a-z0-9]+)\/vote$/)) && method === 'POST') {
+    if (me.role === 'assistant') return fail(403, 'Abstimmen können nur Mitreisende.');
+    const { vote } = await body(request);
+    if (![2, 1, 0, -1].includes(vote)) return fail(400, 'Diese Stimme gibt es nicht.');
+    const p = await env.DB.prepare('SELECT id FROM places WHERE id = ? AND trip_id = ? AND deleted = 0').bind(m[1], trip.id).first();
+    if (!p) return fail(404, 'Ort nicht gefunden.');
+    if (vote === 2) {
+      const { n } = await env.DB.prepare('SELECT COUNT(*) AS n FROM hearts h JOIN places p ON p.id = h.place_id WHERE h.member_id = ? AND h.level = 2 AND h.place_id <> ? AND p.trip_id = ? AND p.deleted = 0').bind(me.id, p.id, trip.id).first();
+      if (n >= MUST_MAX) return json({ error: `Du hast schon ${MUST_MAX} Mal "Unbedingt" vergeben.`, full: true }, 409);
+    }
+    const run = (sql, ...x) => env.DB.prepare(sql).bind(...x);
+    await env.DB.batch([
+      run('DELETE FROM hearts WHERE place_id = ? AND member_id = ?', p.id, me.id),
+      run('DELETE FROM nopes WHERE place_id = ? AND member_id = ?', p.id, me.id),
+      ...(vote > 0 ? [run('INSERT INTO hearts (place_id, member_id, level) VALUES (?, ?, ?)', p.id, me.id, vote)] : []),
+      ...(vote < 0 ? [run('INSERT INTO nopes (place_id, member_id) VALUES (?, ?)', p.id, me.id)] : []),
+      run('UPDATE places SET decision = NULL WHERE id = ?', p.id), // neue Stimme, neu entscheiden
+    ]);
+    return json({ ok: true });
   }
 
   // --- Kurzinfos von Hand anstoßen (Reiseleitung), sonst läuft das einmal am Tag ---
@@ -439,12 +467,20 @@ export async function handleApi(request, env, url, ctx) {
     const s = await loadState(env, trip);
     const hc = new Map();
     s.hearts.forEach((h) => hc.set(h.place_id, (hc.get(h.place_id) || 0) + 1));
+    let places = s.places;
+    if (trip.voting === 'stufen') {
+      // was ihr machen wollt zuerst, Abgelehntes und Strittiges gar nicht vorschlagen
+      const ids = s.members.map((x) => x.id), votes = new Map(s.places.map((p) => [p.id, new Map()]));
+      s.hearts.forEach((h) => votes.get(h.place_id)?.set(h.member_id, h.level));
+      s.nopes.forEach((h) => votes.get(h.place_id)?.set(h.member_id, -1));
+      places = s.places.filter((p) => { const w = weightOf(votes.get(p.id), ids, p.decision); hc.set(p.id, w || 0); return p.day || w !== null; });
+    }
     const days = daysOf(trip);
     const b = await body(request);
     const home = safeJSON(trip.hotel || 'null', null);
     const [router, wx] = await Promise.all([routerFor([home, ...s.places]), within(weatherFor(env, trip, weatherLoc(trip, s.places)).catch(() => ({})), 1500, {})]);
     const frame = frameOf(trip, s.items.map(itemOut));
-    const draft = draftPlan(s.places.map((p) => ({ ...p, hearts: hc.get(p.id) || 0 })), days, { start: trip.start, end: trip.end, home, tt: ttOf(router), frame, wet: wetDays(wx) });
+    const draft = draftPlan(places.map((p) => ({ ...p, hearts: hc.get(p.id) || 0 })), days, { start: trip.start, end: trip.end, home, tt: ttOf(router), frame, wet: wetDays(wx) });
     if (Array.isArray(b.days)) for (const d of Object.keys(draft)) if (!b.days.includes(d)) delete draft[d];
     return json({ draft });
   }

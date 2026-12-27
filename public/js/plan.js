@@ -2,7 +2,7 @@
 //  Ablauf: fünf lockere Abschnitte (Frühstück bis Abend); freie Abschnitte zeigen einen Vorschlag aus den Ideen.
 //  Karte: der Tag als Route, darunter die Stopps als wischbare Karten.
 import { esc, ICON, fmtLong, toast, openSheet, weekday, dayNum, monthName } from './ui.js';
-import { S, frame, trip, stopsOf, pool, defaultDay, heartsOf, commentsOf, place, mutate, SLOTS, SLOT_LABEL, slotOf, whenLabel, localPlace } from './state.js';
+import { S, scoreOf, frame, trip, stopsOf, pool, defaultDay, heartsOf, commentsOf, place, mutate, SLOTS, SLOT_LABEL, slotOf, whenLabel, localPlace } from './state.js';
 import { api } from './api.js';
 import { dayChips, stopCard, sticker, avatars, empty, register, routeUrl, areaOf, photo, blurbHTML } from './components.js';
 import { thread, mountThread, openPlace, keepOpen } from './sheets.js';
@@ -82,7 +82,7 @@ function daySlotsOf(d) {
 }
 const HOME_IC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"><path d="M4 11 12 4l8 7v9h-5v-6H9v6H4z"/></svg>';
 const dur = (min) => (min < 60 ? `${min} Min.` : `${Math.floor(min / 60)} Std.${min % 60 ? ` ${min % 60} Min.` : ''}`);
-const stampOf = () => S.data.places.map((p) => `${p.id}${p.day || ''}${p.slot || ''}${p.time || ''}`).join() + S.data.hearts.length + JSON.stringify(trip().hotel) + JSON.stringify(S.data.items.map((i) => i.data));
+const stampOf = () => S.data.places.map((p) => `${p.id}${p.day || ''}${p.slot || ''}${p.time || ''}`).join() + JSON.stringify([S.data.hearts, S.data.nopes, S.data.places.map((p) => p.decision)]) + JSON.stringify(trip().hotel) + JSON.stringify(S.data.items.map((i) => i.data));
 
 function ensureDraft() {
   const st = stampOf();
@@ -249,7 +249,7 @@ export async function mountPlan(root) {
   const markers = new Map();
   // Ideen ohne Tag blass im Hintergrund, damit man sieht, was in der Nähe liegt
   // Lieblinge zuerst, die behalten bei Gedränge ihr Symbol
-  const ideas = pool().filter(hasCoords).sort((a, b) => heartsOf(b.id).length - heartsOf(a.id).length);
+  const ideas = pool().filter(hasCoords).sort((a, b) => scoreOf(b) - scoreOf(a));
   const ideaPins = ideas.map((p) => ({ p, m: addPin(ml, map, p, '', { faint: true, onClick: () => openPlace(p.id) }) }));
   stops.forEach((p) => {
     const i = all.indexOf(p);
