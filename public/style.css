@@ -47,7 +47,7 @@ svg { width: 20px; height: 20px; flex: none; }
 .avs.xs .av { width: 18px; height: 18px; font-size: 9px; border-width: 1.5px; margin-left: -4px; }
 
 /* ---------- Seiten ---------- */
-.page { padding: 8px 16px 24px; display: grid; gap: 14px; max-width: 720px; margin: 0 auto; }
+.page { padding: 8px 16px 24px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; max-width: 720px; margin: 0 auto; }
 .top { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: calc(var(--safe-t) + 20px) 18px 10px; max-width: 720px; margin: 0 auto; }
 .top h1 { font-size: 38px; letter-spacing: -0.035em; }
 .top h1 small { font-size: 18px; color: var(--mute); font-weight: 700; letter-spacing: 0; }
@@ -410,6 +410,14 @@ details.edit .form { margin-top: 10px; }
 .sw-wrap .votes { position: sticky; bottom: calc(74px + env(safe-area-inset-bottom)); z-index: 5; }
 .vote { min-height: 66px; border-radius: 18px; background: var(--card); border: 2px solid var(--ink); box-shadow: 3px 3px 0 var(--ink); display: grid; justify-items: center; align-content: center; gap: 3px; padding: 0; position: relative; font-weight: 800; font-size: 13px; letter-spacing: -.015em; color: var(--ink); touch-action: manipulation; }
 .vote svg { width: 24px; height: 24px; }
+/* Vorschläge: Beschluss und Grund */
+.tag-ja, .tag-zeit { display: inline-block; margin-left: 6px; padding: 2px 7px; border-radius: 7px; background: var(--lime); color: var(--ink); font: 800 11px/1.3 Brico, system-ui; letter-spacing: 0; text-transform: none; vertical-align: 1px; }
+.tag-zeit { background: #FFD6EF; }
+.sc-why { font-size: 13px; line-height: 1.35; color: #3A3833; }
+.btn.wide { white-space: normal; }
+.sug b em { display: table; margin: 4px 0 0; }
+.sug b small { display: block; margin-top: 3px; font-weight: 600; font-size: 12.5px; line-height: 1.35; color: var(--mute); }
+.hint.warn { background: #FFF0EC; border-radius: 12px; padding: 10px 12px; color: var(--ink); }
 /* Zähler "Unbedingt" */
 .vote i { position: absolute; top: -11px; right: -6px; min-width: 32px; padding: 4px 6px; border-radius: 10px; background: var(--ink); color: #fff; border: 2px solid var(--bg); font: 800 12px/1 Brico, system-ui; text-align: center; }
 .sw-wrap .vote.nice, .vote.nice.on { background: #FF8AD1; }
@@ -509,8 +517,8 @@ img.ph { display: block; object-fit: cover; background: var(--soft); }
 .illus svg { width: 72%; height: 72%; }
 
 /* ---------- Ablauf (Tagesgerüst) ---------- */
-.slots { display: grid; gap: 10px; }
-.slot { display: grid; gap: 8px; background: var(--card); border: 1.5px solid var(--line); border-radius: var(--r); padding: 12px; }
+.slots { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.slot { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; background: var(--card); border: 1.5px solid var(--line); border-radius: var(--r); padding: 12px; }
 .slot-h { display: flex; align-items: center; gap: 10px; }
 .slot-h h3 { font-size: 17px; flex: 1; }
 .slot-ic { width: 32px; height: 32px; border-radius: 10px; background: var(--soft); display: grid; place-items: center; }
@@ -524,13 +532,13 @@ img.ph { display: block; object-fit: cover; background: var(--soft); }
 .rc-main b { font-size: 16px; line-height: 1.2; overflow-wrap: anywhere; }
 .rc-ft { display: flex; gap: 8px; align-items: center; margin-top: 2px; }
 .row-card.booked .rc-main b::after { content: ' ✓'; color: #0E6B47; }
-.sugcard { display: flex; gap: 12px; align-items: flex-start; border: 2px dashed var(--line2); border-radius: 16px; padding: 10px; background: var(--bg); }
+.sugcard { position: relative; display: flex; gap: 12px; align-items: flex-start; border: 2px dashed var(--line2); border-radius: 16px; padding: 10px; background: var(--bg); }
 .sc-ph { width: 72px; height: 72px; border-radius: 12px; overflow: hidden; flex: none; cursor: pointer; }
-.sc-main { display: grid; gap: 3px; min-width: 0; flex: 1; }
+.sc-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; min-width: 0; flex: 1; }
 .sc-main small { font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--tomato); }
-.sc-main b { font-size: 16px; line-height: 1.2; cursor: pointer; }
+.sc-main b { padding-right: 14px; font-size: 16px; line-height: 1.2; cursor: pointer; }
 .sc-btns { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
-.sc-btns .icon { width: 36px; height: 36px; flex: none; margin-left: auto; }
+.sc-btns .icon { position: absolute; top: 0; right: 0; width: 40px; height: 36px; background: none; }
 
 /* ---------- Ortssuche ---------- */
 .search.big { min-height: 52px; font-size: 17px; border-radius: 16px; }

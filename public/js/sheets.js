@@ -1,9 +1,10 @@
 // Bottom-Sheets: Ort im Detail, neue Idee, Reisebegleiter, Tagesvorschlag, Einladungslink.
 import { esc, linkify, ICON, avatar, openSheet, closeSheet, toast, fmtChip, fmtShort, ago } from './ui.js';
 import { api, fileUrl } from './api.js';
-import { S, mutate, place, heartsOf, iHeart, commentsOf, member, me, trip, refresh, SLOTS, SLOT_LABEL, slotOf, localPlace, localHeart, matchPlaces, steps, myVote, isLater } from './state.js';
+import { S, mutate, place, heartsOf, iHeart, commentsOf, member, me, trip, refresh, SLOTS, SLOT_LABEL, slotOf, localPlace, localHeart, matchPlaces, steps, myVote, isLater, standFor } from './state.js';
 import { parseVote, LATER } from './votes.js';
-import { castVote, standBox } from './vote.js';
+import { reasonFor } from './timing.js';
+import { castVote, standBox, standTag } from './vote.js';
 import { sticker, avatars, routeUrl, register, photo, ownCredit, resolveImages, mapsUrl, blurbHTML, voteButtons } from './components.js';
 import { findImage } from './images.js';
 import { CAT_NAMES } from './themes.js';
@@ -374,13 +375,18 @@ export async function openSuggest() {
   catch (e) { toast(e.message); return; }
   const rows = Object.entries(draft).flatMap(([d, slots]) => Object.entries(slots).map(([slot, e]) => ({ d, slot, p: place(e.pick) }))).filter((x) => x.p);
   if (!rows.length) { toast('Alle Abschnitte sind schon belegt, oder es gibt keine passenden Ideen mehr.'); return; }
+  // "Machen wir", das trotzdem nicht untergekommen ist: sagen statt still weglassen
+  const why = (r) => reasonFor(r.p, r.d, r.slot);
+  const placed = new Set(rows.map((r) => r.p.id));
+  const left = steps() ? S.data.places.filter((p) => !p.day && !placed.has(p.id) && myVote(p.id) && standFor(p) === 'ja') : [];
   const byDay = {};
   rows.forEach((r) => (byDay[r.d] = byDay[r.d] || []).push(r));
   const sheet = openSheet(`
     <div class="sh-head"><h2>${ICON.spark} Reise vorplanen</h2><button class="icon" data-close aria-label="Schließen">${ICON.close}</button></div>
-    <p class="hint">Für jeden freien Abschnitt ein Vorschlag aus euren Ideen: was viele Herzen hat und zur Gegend des Tages passt. Was ihr nicht wollt, abwählen. Ändern könnt ihr danach alles.</p>
+    <p class="hint">Für jeden freien Abschnitt ein Vorschlag: zuerst, was ihr ${steps() ? 'unbedingt wollt' : 'am liebsten wollt'}, dann nach Gegend, Öffnungszeiten und den Tipps in Notiz und Kurzinfo. Was ihr nicht wollt, abwählen.</p>
+    ${left.length ? `<p class="hint warn">Kein passender Platz mehr für: ${left.map((p) => esc(p.title)).join(', ')}.</p>` : ''}
     ${Object.entries(byDay).map(([d, list]) => `<div class="sug-day"><h4>${fmtShort(d)}</h4>
-      ${list.map((r) => `<label class="sug"><input type="checkbox" checked data-id="${r.p.id}" data-day="${r.d}" data-slot="${r.slot}"><span class="time">${SLOT_LABEL[r.slot]}</span><b>${esc(r.p.title)}</b>${sticker(r.p.cat, 'sm')}</label>`).join('')}</div>`).join('')}
+      ${list.map((r) => `<label class="sug"><input type="checkbox" checked data-id="${r.p.id}" data-day="${r.d}" data-slot="${r.slot}"><span class="time">${SLOT_LABEL[r.slot]}</span><b>${esc(r.p.title)}${standTag(r.p)}${why(r) ? `<small>${esc(why(r))}</small>` : ''}</b>${sticker(r.p.cat, 'sm')}</label>`).join('')}</div>`).join('')}
     <button class="btn primary big" data-apply>${ICON.check}Übernehmen</button>`, { tall: true });
   sheet.querySelector('[data-apply]').addEventListener('click', async () => {
     const moves = [...sheet.querySelectorAll('input[data-id]:checked')].map((c) => ({ id: c.dataset.id, day: c.dataset.day, slot: c.dataset.slot }));

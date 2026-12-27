@@ -51,11 +51,11 @@ const TOOLS = [
   },
   {
     name: 'orte_bewerten', title: 'Orte bewerten',
-    description: `Setzt Urteil und Kurzinfo von bis zu ${MAX} Orten. Beides steht für alle direkt auf den Karten, auch beim Bewerten durch Wischen. Ersetzt die bisherige Kurzinfo, die Notiz bleibt. Für Einschätzungen immer dieses Werkzeug nehmen, nicht notiz.`,
+    description: `Setzt Urteil und Kurzinfo von bis zu ${MAX} Orten. Beides steht für alle direkt auf den Karten, auch beim Abstimmen. Ersetzt die bisherige Kurzinfo, die Notiz bleibt. Für Einschätzungen immer dieses Werkzeug nehmen, nicht notiz.`,
     inputSchema: { type: 'object', properties: { bewertungen: { type: 'array', minItems: 1, maxItems: MAX, items: { type: 'object', properties: {
       id: text('id aus reise_ansehen'),
       urteil: { type: 'string', enum: Object.keys(URTEIL), description: 'Auf der Karte: "Lohnt sich", "Wenn es passt" oder "Eher nicht"' },
-      kurzinfo: { type: 'string', maxLength: KURZ, description: `Ein bis zwei kurze Sätze auf Deutsch, höchstens ${KURZ} Zeichen, das Wichtigste zuerst: was es ist und warum (nicht) hingehen. Selbst kürzen, nicht abschneiden. Ohne Sterne, Zahl der Bewertungen, Adresse und Quelle, die zeigt die App schon. Beispiel: "360-Grad-Blick über die Stadt. Aussicht und Bar sind teuer."` },
+      kurzinfo: { type: 'string', maxLength: KURZ, description: `Ein bis zwei kurze Sätze auf Deutsch, höchstens ${KURZ} Zeichen, das Wichtigste zuerst: was es ist und warum (nicht) hingehen. Selbst kürzen, nicht abschneiden. Ohne Sterne, Zahl der Bewertungen, Adresse und Quelle, die zeigt die App schon. Gibt es eine beste Uhrzeit oder einen besten Wochentag, nenn sie klar ("Früh hin, ab Mittag Schlange.", "Haupttag ist Samstag.", "Abends am schönsten."), die Tagesplanung liest das. Beispiel: "360-Grad-Blick über die Stadt. Aussicht und Bar sind teuer."` },
     }, required: ['id', 'urteil', 'kurzinfo'], additionalProperties: false } } }, required: ['bewertungen'], additionalProperties: false },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
   },

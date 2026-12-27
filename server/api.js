@@ -484,7 +484,7 @@ export async function handleApi(request, env, url, ctx) {
     const home = safeJSON(trip.hotel || 'null', null);
     const [router, wx] = await Promise.all([routerFor([home, ...s.places]), within(weatherFor(env, trip, weatherLoc(trip, s.places)).catch(() => ({})), 1500, {})]);
     const frame = frameOf(trip, s.items.map(itemOut));
-    const draft = draftPlan(places.map((p) => ({ ...p, hearts: hc.get(p.id) || 0 })), days, { start: trip.start, end: trip.end, home, tt: ttOf(router), frame, wet: wetDays(wx) });
+    const draft = draftPlan(places.map((p) => ({ ...p, hearts: hc.get(p.id) || 0, g: trip.gkey ? safeJSON(p.ginfo || 'null', null) : null })), days, { start: trip.start, end: trip.end, home, tt: ttOf(router), frame, wet: wetDays(wx) });
     if (Array.isArray(b.days)) for (const d of Object.keys(draft)) if (!b.days.includes(d)) delete draft[d];
     return json({ draft });
   }

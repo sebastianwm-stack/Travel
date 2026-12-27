@@ -1,6 +1,6 @@
 // Abstimmen in drei Stufen: Stimme abgeben, "Unbedingt" tauschen, gemeinsame Liste "Wir".
 import { esc, ICON, toast, openSheet, closeSheet, fmtChip } from './ui.js';
-import { S, me, member, mustList, mutate, votesOf, myVote, standFor, scoreOf, localVote, localPlace, place } from './state.js';
+import { S, me, member, mustList, steps, mutate, votesOf, myVote, standFor, scoreOf, localVote, localPlace, place } from './state.js';
 import { register, photo, areaOf } from './components.js';
 import { VOTES, STAND, MUST_MAX } from './votes.js';
 
@@ -38,6 +38,8 @@ export function celebrate(id) {
   el.onclick = () => { el.hidden = true; };
 }
 
+// Kleines Schild an Vorschlägen: was ihr zu dem Ort beschlossen habt
+export const standTag = (p) => { const s = steps() && myVote(p.id) ? standFor(p) : ''; return ['ja', 'zeit'].includes(s) ? `<em class="tag-${s}">${STAND[s]}</em>` : ''; };
 const others = () => S.data.members.filter((m) => m.id !== me().id);
 const names = (l) => l.map((m) => esc(m.name)).join(' und ');
 function voteLine(p) {

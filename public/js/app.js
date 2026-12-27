@@ -23,7 +23,15 @@ const ALIAS = { karte: 'plan', reise: 'infos' };
 const route = () => { const r = location.hash.replace(/^#\/?/, '').split('/')[0] || 'heute'; return ALIAS[r] || r; };
 
 // ---------- Rendern ----------
-let lastRoute = null;
+let lastRoute = null, lastHTML = '';
+// Schon geladene Bilder wandern in die neue Ansicht, statt neu zu laden (sonst flackert es)
+const imgKey = (i) => i.dataset.fileImg || i.getAttribute('src');
+function keepImages(root, draw) {
+  const have = new Map();
+  root.querySelectorAll('img.ph').forEach((i) => { if (i.complete && i.naturalWidth) have.set(imgKey(i), i); });
+  draw();
+  root.querySelectorAll('img.ph').forEach((i) => { const old = have.get(imgKey(i)); if (old) { have.delete(imgKey(i)); i.replaceWith(old); } });
+}
 function render({ soft = false } = {}) {
   if (!S.data) return;
   let r = route();
@@ -32,7 +40,11 @@ function render({ soft = false } = {}) {
   const y = window.scrollY;
   const active = document.activeElement;
   const searchFocus = active?.matches?.('[data-search]') ? active.selectionStart : null;
-  app.innerHTML = (S.offlineSince ? `<div class="offline">Offline · Stand ${ago(S.offlineSince)}</div>` : '') + ROUTES[r].view() + installHint(r);
+  const html = (S.offlineSince ? `<div class="offline">Offline · Stand ${ago(S.offlineSince)}</div>` : '') + ROUTES[r].view() + installHint(r);
+  // Nach einer Stimme kommt der gleiche Stand nochmal vom Server: dann ist nichts zu tun
+  if (soft && r === 'ideen' && r === lastRoute && html === lastHTML) return;
+  lastHTML = html;
+  keepImages(app, () => { app.innerHTML = html; });
   document.body.dataset.route = r;
   mountView(app, r);
   ROUTES[r].mount?.(app);

@@ -60,7 +60,7 @@ export function photo(p, cls = '') {
   return `<span class="phw ${cls}">${art}${img}</span>`;
 }
 export function resolveImages(root) {
-  root.querySelectorAll('img[data-file-img]').forEach(async (img) => {
+  root.querySelectorAll('img[data-file-img]:not([src])').forEach(async (img) => {
     try { img.src = await fileUrl(img.dataset.fileImg); } catch { img.remove(); }
   });
   // Foto lädt nicht: eigenes Bild nehmen, sonst entfernen, dann ist die Illustration darunter zu sehen

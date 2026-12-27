@@ -801,3 +801,62 @@ test('Abstimmung in drei Stufen: Ergebnis, Grenze, Entscheidung und Vorschläge'
   const o = JSON.parse(r.result.content[0].text).orte.find((x) => x.id === ids[0]);
   assert.deepEqual([o.stand, o.stimmen], ['Machen wir', { Ada: 'Unbedingt', Bea: 'Wär schön' }]);
 });
+
+test('Beste Zeit aus Notiz, Kurzinfo und Öffnungszeiten', async () => {
+  const { timingOf, timeScore, reasonFor, isStay } = await import('../public/js/timing.js');
+  const T = (blurb, cat = 'Sehen', more = {}) => timingOf({ title: 'X', blurb, cat, ...more });
+  const good = (t) => Object.keys(t.slots).filter((s) => t.slots[s] > 0).sort().join();
+  const bad = (t) => Object.keys(t.slots).filter((s) => t.slots[s] < 0).sort().join();
+  const cases = [
+    ['Früh hin, ab Mittag wartet man bis zu einer Stunde.', 'Sehen', 'vormittag', 'mittag,nachmittag'],
+    ['Am besten vor 10 Uhr da sein.', 'Café', 'frueh', ''],
+    ['Abends gegen 20 Uhr keine Schlange.', 'Café', 'abend', ''],
+    ['Kann sehr voll und laut werden, besonders abends.', 'Essen', '', 'abend'],
+    ['Romantisch, besonders bei Sonnenuntergang.', 'Sehen', 'abend', ''],
+    ['Ideal für einen entspannten Nachmittag.', 'Sehen', 'nachmittag', ''],
+    ['Leckerer Brunch und guter Kaffee.', 'Café', 'frueh,vormittag', ''],
+    // sagt nichts über die beste Zeit
+    ['Gutes Frühstück, aber dunkle Zimmer.', 'Sehen', '', ''],
+    ['Tickets montags ab 10 Uhr, drei Wochen vorher.', 'Sehen', '', ''],
+    ['Rund um die Uhr offen, 170 Pfund.', 'Essen', '', ''],
+  ];
+  for (const [text, cat, g, b] of cases) { const t = T(text, cat); assert.deepEqual([good(t), bad(t)], [g, b], text); }
+
+  const [fr, sa, so, mo] = ['2027-05-28', '2027-05-29', '2027-05-30', '2027-05-31'];
+  const at = (t, d, s = 'vormittag') => timeScore(t, d, s);
+  const market = T('Trödel und Streetfood, Haupttag ist Samstag.', 'Shopping');
+  assert.ok(at(market, sa) > 0 && at(market, so) < 0);
+  assert.equal(at(T('Montags geschlossen.'), mo), null);
+  assert.equal(at(T('Nur sonntags.'), sa), null);
+  assert.ok(at(T('Am Wochenende dichtes Gedränge.'), sa) < 0);
+  assert.equal(at(T('Öffnet erst um 12 Uhr.'), fr), null);
+  assert.equal(at(T('Schließt um 17 Uhr.'), fr, 'abend'), null);
+  const g = { hours: ['Freitag: 12:00–23:00 Uhr', 'Samstag: Geschlossen', 'Sonntag: 24 Stunden geöffnet', 'Montag: 18:00–02:00 Uhr'] };
+  const o = T('', 'Essen', { g });
+  assert.deepEqual([at(o, fr), at(o, fr, 'mittag'), at(o, sa, 'mittag'), at(o, so), at(o, mo, 'mittag'), at(o, mo, 'abend')], [null, 0, null, 0, null, 0]);
+  assert.equal(reasonFor({ title: 'X', cat: 'Sehen', blurb: 'Schöner Blick. Früh hin, ab Mittag Schlange.' }, fr, 'vormittag'), 'Früh hin, ab Mittag Schlange.');
+  assert.equal(reasonFor({ title: 'X', cat: 'Sehen', blurb: 'Schöner Blick. Früh hin, ab Mittag Schlange.' }, fr, 'abend'), '');
+  assert.ok(isStay({ title: 'Hotel Beispiel' }) && !isStay({ title: 'Café', blurb: 'Neben einem Hotel, guter Kuchen.' }));
+});
+
+test('Vorplanen: Wunsch vor Rest, Markttag, frühe Orte vormittags, Entferntes fällt nicht heraus', async () => {
+  const { draftPlan } = await import('../server/plan.js');
+  const days = ['2027-05-27', '2027-05-28', '2027-05-29', '2027-05-30', '2027-05-31'];
+  const near = (i, lat, lng) => ({ lat: lat + (i % 4) * 0.002, lng: lng + (i % 3) * 0.002 });
+  const cats = ['Café', 'Sehen', 'Essen', 'Shopping', 'Essen', 'Sehen'];
+  const filler = [[51.51, -0.2], [51.51, -0.08], [51.54, -0.14]].flatMap(([a, b], k) => Array.from({ length: 12 }, (_, i) => ({ id: `f${k}-${i}`, title: `Ort ${k}-${i}`, cat: cats[i % 6], hearts: 0, ...near(i, a, b) })));
+  const places = [...filler,
+    { id: 'markt', title: 'Markt', cat: 'Shopping', hearts: 5, note: 'Haupttag ist Samstag.', lat: 51.512, lng: -0.202 },
+    { id: 'frueh', title: 'Burg', cat: 'Kultur', hearts: 5, blurb: 'Früh kommen lohnt sich, mittags voll.', lat: 51.511, lng: -0.079 },
+    { id: 'abend', title: 'Brücke', cat: 'Sehen', hearts: 5, blurb: 'Am schönsten bei Sonnenuntergang.', lat: 51.512, lng: -0.078 },
+    { id: 'weit', title: 'Studio', cat: 'Sehen', hearts: 6, lat: 51.69, lng: -0.42 },
+    { id: 'schlaf', title: 'Hotel Beispiel', cat: 'Sehen', hearts: 1, lat: 51.541, lng: -0.141 },
+  ];
+  const d = draftPlan(places, days, { start: days[0], end: days[4], home: { lat: 51.53, lng: -0.12 } });
+  const where = Object.fromEntries(Object.entries(d).flatMap(([day, s]) => Object.entries(s).map(([slot, e]) => [e.pick, [day, slot]])));
+  assert.equal(where.markt?.[0], '2027-05-29');
+  assert.equal(where.frueh?.[1], 'vormittag');
+  assert.equal(where.abend?.[1], 'abend');
+  assert.ok(where.weit);
+  assert.ok(!JSON.stringify(d).includes('schlaf'));
+});

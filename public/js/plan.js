@@ -10,6 +10,8 @@ import { loadMapLib, baseMap, addPin, addRoute, addHome, hasCoords, declutter, h
 import { filterButton, applyFilter } from './filter.js';
 import { routerFor } from './transit/index.js';
 import { daySlots } from './frame.js';
+import { reasonFor } from './timing.js';
+import { standTag } from './vote.js';
 import { mountDrag } from './drag.js';
 import { weatherLine, weatherInfo } from './weather.js';
 
@@ -83,7 +85,7 @@ function daySlotsOf(d) {
 }
 const HOME_IC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"><path d="M4 11 12 4l8 7v9h-5v-6H9v6H4z"/></svg>';
 const dur = (min) => (min < 60 ? `${min} Min.` : `${Math.floor(min / 60)} Std.${min % 60 ? ` ${min % 60} Min.` : ''}`);
-const stampOf = () => S.data.places.map((p) => `${p.id}${p.day || ''}${p.slot || ''}${p.time || ''}`).join() + JSON.stringify([S.data.hearts, S.data.nopes, S.data.places.map((p) => p.decision)]) + JSON.stringify(trip().hotel) + JSON.stringify(S.data.items.map((i) => i.data));
+const stampOf = () => S.data.places.map((p) => `${p.id}${p.day || ''}${p.slot || ''}${p.time || ''}${p.note || ''}${p.blurb || ''}`).join() + JSON.stringify([S.data.hearts, S.data.nopes, S.data.places.map((p) => p.decision)]) + JSON.stringify(trip().hotel) + JSON.stringify(S.data.items.map((i) => i.data));
 
 function ensureDraft() {
   const st = stampOf();
@@ -198,11 +200,11 @@ function ablauf(d) {
       const sg = suggestionFor(d, slot);
       if (sg) {
         anySug = true;
-        const hs = heartsOf(sg.p.id);
+        const hs = heartsOf(sg.p.id), why = reasonFor(sg.p, d, slot), tag = standTag(sg.p);
         body = step(sg.p, true) + `<div class="sugcard">
           <div class="sc-ph" data-act="openPlace" data-id="${sg.p.id}">${photo(sg.p)}</div>
-          <div class="sc-main"><small>Vorschlag</small><b data-act="openPlace" data-id="${sg.p.id}">${esc(sg.p.title)}</b>
-            <span class="ar">${esc([areaOf(sg.p), hs.length ? `${hs.map((m) => m.name).join(', ')} ${hs.length === 1 ? 'will' : 'wollen'} hin` : ''].filter(Boolean).join(' · '))}</span>
+          <div class="sc-main"><small>Vorschlag${tag}</small><b data-act="openPlace" data-id="${sg.p.id}">${esc(sg.p.title)}</b>
+            <span class="ar">${esc([areaOf(sg.p), hs.length ? `${hs.map((m) => m.name).join(', ')} ${hs.length === 1 ? 'will' : 'wollen'} hin` : ''].filter(Boolean).join(' · '))}</span>${why ? `<span class="sc-why">${esc(why)}</span>` : ''}
             <div class="sc-btns"><button class="btn sm primary" data-act="sugTake" data-day="${d}" data-slot="${slot}" data-id="${sg.p.id}">${ICON.check}Passt</button>
               ${sg.n > 1 ? `<button class="btn sm" data-act="sugNext" data-day="${d}" data-slot="${slot}">${ICON.refresh}Andere</button>` : ''}
               <button class="icon" data-act="sugSkip" data-day="${d}" data-slot="${slot}" aria-label="Frei lassen">${ICON.close}</button></div></div>
@@ -230,7 +232,7 @@ function ablauf(d) {
     ? back + hm('end', '<small>Gepäck holen</small>') + `<div class="trip-row go">${ICON.plane}<span><b>Ab zum Flughafen um ${esc(leave.leaveAt)}</b><small>Abflug ${esc(leave.dep)}${leave.airport ? ` in ${esc(leave.airport)}` : ''}, Fahrt ca. ${dur(leave.transfer)}, 3 Std. vorher da sein</small></span></div>`
     : t.hotel ? back + hm('end') : '';
   return `${hint}
-    ${anySug ? `<button class="btn primary wide" data-act="sugTakeAll" data-day="${d}">${ICON.check}Alle Vorschläge für ${weekday(d)} übernehmen</button>` : ''}
+    ${anySug ? `<button class="btn primary wide" data-act="sugTakeAll" data-day="${d}">${ICON.check}Vorschläge für ${weekday(d)} übernehmen</button>` : ''}
     <div class="slots">${startRow}${sections}${endRow}</div>
     ${loose.length ? `<section class="slot" data-slot="" data-day="${d}"><div class="slot-h"><span class="slot-ic" aria-hidden="true">${I('<circle cx="12" cy="12" r="3"/>')}</span><h3>Irgendwann</h3></div>${loose.map(rowCard).join('')}</section>` : ''}`;
 }
