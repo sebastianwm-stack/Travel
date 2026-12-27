@@ -7,6 +7,7 @@ import { api } from './api.js';
 import { dayChips, stopCard, sticker, avatars, empty, register, routeUrl, areaOf, photo, blurbHTML } from './components.js';
 import { thread, mountThread, openPlace, keepOpen } from './sheets.js';
 import { loadMapLib, baseMap, addPin, addRoute, addHome, hasCoords, declutter, hotspot, NEAR } from './map.js';
+import { filterButton, applyFilter } from './filter.js';
 import { routerFor } from './transit/index.js';
 import { daySlots } from './frame.js';
 import { mountDrag } from './drag.js';
@@ -51,7 +52,7 @@ export function viewPlan() {
     ${head}
     <div id="map" role="application" aria-label="Karte des Tages"></div>
     <div class="carousel-wrap">
-      <button class="map-all" type="button" data-map-all hidden>Alle Orte</button>
+      <div class="map-tools">${filterButton('karte')}<button class="map-all" type="button" data-map-all hidden>Alle Orte</button></div>
       ${tools}
       <div class="carousel" data-carousel>
         ${stops.map(miniCard).join('')}
@@ -235,6 +236,7 @@ function ablauf(d) {
 }
 
 export async function mountPlan(root) {
+  planUi.refilter = null;
   if (planUi.mode !== 'karte') { mountDrag(root, dropStop); return; }
   const el = root.querySelector('#map');
   if (!el) return;
@@ -249,8 +251,9 @@ export async function mountPlan(root) {
   const markers = new Map();
   // Ideen ohne Tag blass im Hintergrund, damit man sieht, was in der Nähe liegt
   // Lieblinge zuerst, die behalten bei Gedränge ihr Symbol
-  const ideas = pool().filter(hasCoords).sort((a, b) => scoreOf(b) - scoreOf(a));
-  const ideaPins = ideas.map((p) => ({ p, m: addPin(ml, map, p, '', { faint: true, onClick: () => openPlace(p.id) }) }));
+  const sorted = pool().filter(hasCoords).sort((a, b) => scoreOf(b) - scoreOf(a));
+  let ideas = applyFilter(sorted);
+  const ideaPins = sorted.map((p) => ({ p, m: addPin(ml, map, p, '', { faint: true, onClick: () => openPlace(p.id) }) }));
   stops.forEach((p) => {
     const i = all.indexOf(p);
     markers.set(i, { m: addPin(ml, map, p, String(i + 1), { onClick: () => scrollToCard(i) }), p });
@@ -268,28 +271,43 @@ export async function mountPlan(root) {
     map.fitBounds(b, { padding, maxZoom: 15, duration: 0, ...opt });
   };
   // Tag geplant: genau der Tag. Sonst dorthin, wo die meisten Ideen liegen; ein Ausreißer am Stadtrand macht nicht alles klein.
-  const everything = [...stops, ...ideas, ...(hotel ? [hotel] : [])];
+  const allOf = () => [...stops, ...ideas, ...(hotel ? [hotel] : [])];
   const start = (opt) => {
     if (stops.length) { fit(hotel ? [...stops, hotel] : stops, opt); return; }
+    const everything = allOf();
     const c = map.cameraForBounds(everything.reduce((b, p) => b.extend([p.lng, p.lat]), new ml.LngLatBounds()), { padding, maxZoom: 15 });
     if (c && c.zoom >= NEAR) { fit(everything, opt); return; }
     const h = hotspot(ideas) || hotel;
     map.easeTo({ center: [h.lng, h.lat], zoom: NEAR + 0.6, offset: [0, (padding.top - padding.bottom) / 2], duration: 0, ...opt });
   };
-  if (everything.length) start();
-  declutter(map, ideaPins, [...stops, ...(hotel ? [hotel] : [])].map((p) => [p.lng, p.lat]));
+  if (allOf().length) start();
+  const markOut = () => { const on = new Set(ideas); for (const { m, p } of ideaPins) m.getElement().classList.toggle('out', !on.has(p)); };
+  markOut();
+  const tidy = declutter(map, ideaPins, [...stops, ...(hotel ? [hotel] : [])].map((p) => [p.lng, p.lat]));
   // Umschalten zwischen nah dran und allem, nur wenn es einen Unterschied macht
   const all0 = root.querySelector('[data-map-all]');
   const inView = (p) => { const q = map.project([p.lng, p.lat]); return q.x > 0 && q.x < el.clientWidth && q.y > 0 && q.y < el.clientHeight; };
-  if (all0 && everything.some((p) => !inView(p))) {
-    let wide = false;
-    all0.hidden = false;
+  let wide = false;
+  const showAll = () => { if (all0) all0.hidden = !wide && allOf().every(inView); };
+  showAll();
+  if (all0) {
     all0.addEventListener('click', () => {
       wide = !wide;
-      if (wide) fit(everything, { duration: 500 }); else start({ duration: 500 });
+      if (wide) fit(allOf(), { duration: 500 }); else start({ duration: 500 });
       all0.textContent = wide ? 'Näher ran' : 'Alle Orte';
     });
   }
+
+  planUi.refilter = () => {
+    if (!el.isConnected) return false;
+    ideas = applyFilter(sorted);
+    markOut(); tidy();
+    root.querySelector('[data-act=openFilter]').outerHTML = filterButton('karte');
+    // liegt kein Treffer im Bild, dorthin fahren
+    if (ideas.length && !ideas.some(inView)) fit(ideas, { duration: 500 });
+    showAll();
+    return true;
+  };
 
   // Karte folgt der Karte im Karussell
   const car = root.querySelector('[data-carousel]');

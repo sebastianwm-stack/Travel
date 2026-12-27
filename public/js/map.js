@@ -95,6 +95,7 @@ export function declutter(map, pins, fixed = []) {
     const names = map.getZoom() >= 13.5;
     const big = [];
     for (const { m, p } of pins) {
+      if (m.getElement().classList.contains('out')) continue; // weggefiltert
       const q = map.project([p.lng, p.lat]), box = [q.x - 15, q.y - 15, q.x + 15, q.y + 15];
       const small = taken.some((t) => hit(box, t));
       m.getElement().classList.toggle('small', small);
@@ -110,6 +111,7 @@ export function declutter(map, pins, fixed = []) {
   };
   map.on('zoomend', run); map.on('resize', run);
   run();
+  return run;
 }
 
 // ---------- Ausschnitt ----------

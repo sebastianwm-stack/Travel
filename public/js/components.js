@@ -103,7 +103,7 @@ export function stopCard(p, { walkAfter = '' } = {}) {
 }
 
 // Kurzinfo (KI) mit Einordnung
-const VERDICT = { top: 'Lohnt sich', ok: 'Wenn es passt', meh: 'Eher nicht' };
+export const VERDICT = { top: 'Lohnt sich', ok: 'Wenn es passt', meh: 'Eher nicht' };
 export function blurbHTML(p, cls = '') {
   if (!p.blurb) return '';
   const v = VERDICT[p.blurbV] ? p.blurbV : 'ok';

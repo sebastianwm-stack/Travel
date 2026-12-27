@@ -8,12 +8,14 @@ import { hero, stopCard, ideaCard, sticker, avatars, empty, register, photo, res
 import { showLink } from './sheets.js';
 import { storyRing, openStory } from './story.js';
 import { deck, swipeHTML, moveNopes } from './swipe.js';
-import { CATS, CAT_NAMES, THEMES } from './themes.js';
+import { planUi } from './plan.js';
+import { applyFilter, listBase, filterButton, filterCount, filterText, openFilter, clearFilter } from './filter.js';
+import { CATS, THEMES } from './themes.js';
 import { api, getToken } from './api.js';
 import { liveSearch, resultHTML } from './search.js';
 import { pushState, enablePush, disablePush, testPush } from './push.js';
 
-export const ui = { cat: 'Alle', onlyOpen: true, q: '', ideasMode: null, limit: 40 };
+export const ui = { q: '', ideasMode: null, limit: 40 };
 
 const askBar = () => `<button class="askbar" data-act="ask">${ICON.spark}<span>Frag den Reiseberater …</span><b>Fragen</b></button>`;
 const shortTitle = (s) => s.replace(/\s*\(.*\)/, '');
@@ -155,35 +157,27 @@ export function viewIdeas() {
   if (ui.ideasMode === 'swipen') return `${top}<div class="page">${swipeHTML()}</div>`;
 
   const t = trip();
-  const all = S.data.places;
-  const base = ui.onlyOpen ? all.filter((p) => !p.day) : all;
   const q = ui.q.trim().toLowerCase();
-  const counts = Object.fromEntries(CAT_NAMES.map((c) => [c, base.filter((p) => p.cat === c).length]));
-  const list = ideasList(base);
+  const list = ideasList();
   const synced = t.mapsSyncedAt ? `zuletzt ${ago(t.mapsSyncedAt)}` : 'noch nie abgeglichen';
   return `${top}
     <div class="page">
-      <input class="search" type="search" placeholder="Suchen …" value="${esc(ui.q)}" data-search aria-label="Ideen durchsuchen">
-      <div class="chips wrap">
-        <button class="chip ${ui.cat === 'Alle' ? 'on' : ''}" data-act="pickCat" data-cat="Alle">Alle<small>${base.length}</small></button>
-        <button class="chip ${ui.cat === 'Meine' ? 'on' : ''}" data-act="pickCat" data-cat="Meine">${ICON.heart}Meine</button>
-        ${CAT_NAMES.filter((c) => counts[c]).map((c) => `<button class="chip cat ${ui.cat === c ? 'on' : ''}" style="--c:${CATS[c].bg}" data-act="pickCat" data-cat="${c}">${c}<small>${counts[c]}</small></button>`).join('')}
-      </div>
-      <label class="switch small"><input type="checkbox" data-act="toggleOpen" ${ui.onlyOpen ? 'checked' : ''}> Nur Ideen ohne Tag</label>
+      <div class="find"><input class="search" type="search" placeholder="Suchen …" value="${esc(ui.q)}" data-search aria-label="Ideen durchsuchen">${filterButton('liste')}</div>
       <div data-results>${ideasResults(list, q)}</div>
       ${t.mapsSyncedAt ? `<p class="foot">Neue Orte aus eurer Google-Maps-Liste kommen automatisch dazu. Zuletzt ${ago(t.mapsSyncedAt)}.</p>` : ''}
     </div>${askBar()}`;
 }
 
 // Liste für "Alle": beim Suchen über alle Orte (auch geplante, jede Kategorie), sonst nach Filter
-function ideasList(base) {
+function ideasList() {
   if (ui.q.trim()) return matchPlaces(ui.q);
-  return base.filter((p) => (ui.cat === 'Alle' || (ui.cat === 'Meine' ? (steps() ? myVote(p.id) > 0 : heartsOf(p.id).some((m) => m.id === me().id)) : p.cat === ui.cat)))
-    .sort((a, b) => scoreOf(b) - scoreOf(a) || a.title.localeCompare(b.title, 'de'));
+  return applyFilter(listBase()).sort((a, b) => scoreOf(b) - scoreOf(a) || a.title.localeCompare(b.title, 'de'));
 }
 function ideasResults(list, q) {
-  if (!list.length) return empty('Nichts gefunden', q ? 'Nichts in euren Orten. Über das Plus oben suchst du in ganz New York und legst den Ort neu an.' : 'Hier landen alle Orte, die noch keinen Tag haben.');
-  return `${q ? `<p class="hint">${list.length} ${list.length === 1 ? 'Treffer' : 'Treffer'} in allen Orten, auch geplanten.</p>` : ''}<div class="ideas">${list.slice(0, ui.limit).map(ideaCard).join('')}</div>${list.length > ui.limit ? `<button class="btn wide" data-act="moreIdeas">${list.length - ui.limit} weitere zeigen</button>` : ''}`;
+  const n = q ? 0 : filterCount();
+  const info = n ? `<p class="filter-info"><span>${list.length} ${list.length === 1 ? 'Ort' : 'Orte'}: ${esc(filterText())}</span><button class="link" data-act="clearFilter">Zurücksetzen</button></p>` : '';
+  if (!list.length) return info + empty('Nichts gefunden', q ? 'Nichts in euren Orten. Über das Plus oben suchst du am Reiseziel und legst den Ort neu an.' : n ? 'Kein Ort passt zu allen Filtern.' : 'Hier landen alle Orte, die noch keinen Tag haben.');
+  return `${info}${q ? `<p class="hint">${list.length} Treffer in allen Orten, auch geplanten.</p>` : ''}<div class="ideas">${list.slice(0, ui.limit).map(ideaCard).join('')}</div>${list.length > ui.limit ? `<button class="btn wide" data-act="moreIdeas">${list.length - ui.limit} weitere zeigen</button>` : ''}`;
 }
 
 // ---------- Für unterwegs (offline) ----------
@@ -371,8 +365,7 @@ export function mountView(root, name) {
     ui.q = search.value;
     const box = root.querySelector('[data-results]');
     if (!box) return;
-    const base = ui.onlyOpen ? S.data.places.filter((p) => !p.day) : S.data.places;
-    box.innerHTML = ideasResults(ideasList(base), ui.q.trim());
+    box.innerHTML = ideasResults(ideasList(), ui.q.trim());
     resolveImages(box);
   });
   root.querySelector('form[data-me]')?.addEventListener('submit', async (e) => {
@@ -411,13 +404,16 @@ export function mountView(root, name) {
   if (ver) fetch('/version.txt', { cache: 'no-store' }).then((r) => r.text()).then((v) => { ver.textContent = `Version ${v.trim()}`; }).catch(() => {});
 }
 
+// Gefiltert: auf der Karte nur die Pins umschalten (Ausschnitt bleibt), sonst neu zeichnen
+window.addEventListener('rb:filter', () => { ui.limit = 40; if (!planUi.refilter?.()) window.dispatchEvent(new Event('rb:render')); });
+
 register({
   story: (el) => openStory(el.dataset.day),
   goSwipe: () => { ui.ideasMode = 'swipen'; location.hash = '#/ideen'; },
   ideasMode: (el) => { ui.ideasMode = el.dataset.m; window.dispatchEvent(new Event('rb:render')); },
-  pickCat: (el) => { ui.cat = el.dataset.cat; ui.limit = 40; window.dispatchEvent(new Event('rb:render')); },
+  openFilter: (el) => openFilter(el.dataset.where),
+  clearFilter: () => { clearFilter(); window.dispatchEvent(new Event('rb:filter')); },
   moreIdeas: () => { ui.limit += 60; window.dispatchEvent(new Event('rb:render')); },
-  toggleOpen: (el) => { ui.onlyOpen = el.checked; window.dispatchEvent(new Event('rb:render')); },
   relink: async (el) => {
     if (!confirm(`Neuen persönlichen Link für ${el.dataset.name} erzeugen? Der alte gilt dann nicht mehr. Das braucht man nur, wenn das Handy weg ist.`)) return;
     try { const r = await api(`/members/${el.dataset.id}/link`, { method: 'POST' }); showLink(el.dataset.name, r.token); } catch (err) { toast(err.message); }
