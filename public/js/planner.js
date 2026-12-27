@@ -1,15 +1,15 @@
-// Vorplanung der ganzen Reise. Rein rechnerisch, ohne KI. So würde man auch von Hand planen:
+// Vorplanung der ganzen Reise. Rein rechnerisch, ohne KI, läuft auf dem Handy (draft.js); der Server nutzt sie nur noch für alte App-Stände. So würde man auch von Hand planen:
 //  1. Festes bleibt: Gebuchtes, Uhrzeiten, Flug und (beim Lückenfüllen) alles schon Eingeplante.
-//  2. Großes zuerst: eine Studiotour weit draußen ist ein halber Tag und belegt ihre Abschnitte (public/js/stay.js).
-//  3. "Machen wir" bekommt seinen Platz am passenden Wochentag und zur passenden Tageszeit (public/js/timing.js).
+//  2. Großes zuerst: eine Studiotour weit draußen ist ein halber Tag und belegt ihre Abschnitte (stay.js).
+//  3. "Machen wir" bekommt seinen Platz am passenden Wochentag und zur passenden Tageszeit (timing.js).
 //  4. "Wenn Zeit bleibt" füllt die Lücken, die auf dem Weg liegen. Offene Stimmen kommen erst danach.
 //  5. Ein Tag ist eine Runde ab der Unterkunft: Wege kosten, Kreuz und Quer lohnt sich nicht.
 //  6. Abwechslung: nicht dreimal Aussicht oder zweimal Pizza.
 // Statt Abschnitt für Abschnitt den nächstbesten Ort zu nehmen, bekommt jeder ganze Reiseplan eine Punktzahl. Gesucht wird
 // der beste Plan durch viele kleine Tauschschritte (simuliertes Abkühlen, fester Zufall: gleiche Lage, gleicher Plan).
-import { daySlots, SLOTS } from '../public/js/frame.js';
-import { timingOf, timeScore, wants, isStay } from '../public/js/timing.js';
-import { km, hasPos, roughMin, coversOf, kindsOf, isLong, KIND } from '../public/js/stay.js';
+import { daySlots, SLOTS } from './frame.js';
+import { timingOf, timeScore, wants, isStay } from './timing.js';
+import { km, hasPos, roughMin, coversOf, kindsOf, isLong, KIND } from './stay.js';
 
 export { SLOTS, km };
 const toH = (t) => { const [h, m] = String(t).split(':').map(Number); return h + m / 60; };

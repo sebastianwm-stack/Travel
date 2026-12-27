@@ -6,7 +6,7 @@
 import { handleApi, viaMcp } from './api.js';
 import { json, isDate } from './util.js';
 import { CATS } from './cats.js';
-import { SLOTS } from './plan.js';
+import { SLOTS } from '../public/js/planner.js';
 import { norm } from '../public/js/geo.js';
 import { VOTES, STAND, standOf } from '../public/js/votes.js';
 

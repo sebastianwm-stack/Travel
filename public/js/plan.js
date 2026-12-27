@@ -12,6 +12,7 @@ import { tripRouter } from './transit/auto.js';
 import { londonWays } from './transit/tfl.js';
 import { walkWins } from './transit/router.js';
 import { coversOf, nextDoor } from './stay.js';
+import { draft } from './draft.js';
 import { km } from './transit/router.js';
 import { daySlots } from './frame.js';
 import { reasonFor, isStay } from './timing.js';
@@ -90,16 +91,18 @@ function daySlotsOf(d) {
 }
 const HOME_IC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"><path d="M4 11 12 4l8 7v9h-5v-6H9v6H4z"/></svg>';
 const dur = (min) => (min < 60 ? `${min} Min.` : `${Math.floor(min / 60)} Std.${min % 60 ? ` ${min % 60} Min.` : ''}`);
-const stampOf = () => S.data.places.map((p) => `${p.id}${p.day || ''}${p.slot || ''}${p.time || ''}${p.note || ''}${p.blurb || ''}`).join() + JSON.stringify([S.data.hearts, S.data.nopes, S.data.places.map((p) => p.decision)]) + JSON.stringify(trip().hotel) + JSON.stringify(S.data.items.map((i) => i.data));
+const stampOf = () => S.data.places.map((p) => `${p.id}${p.day || ''}${p.slot || ''}${p.time || ''}${p.note || ''}${p.blurb || ''}`).join() + JSON.stringify([S.data.hearts, S.data.nopes, S.data.places.map((p) => p.decision)]) + JSON.stringify(trip().hotel) + JSON.stringify(S.data.items.map((i) => i.data)) + Boolean(router.r);
 
+export const draftFor = (opt) => draft(Promise.race([ensureRouter(), new Promise((ok) => setTimeout(ok, 3000, null))]), opt); // ein neues Netz aus OSM kann dauern
 function ensureDraft() {
   const st = stampOf();
   if (planUi.stamp === st || planUi.loading) return;
   // nach einem Fehlschlag (z. B. kein Netz) erst nach einer Minute wieder versuchen, sonst Endlosschleife
   if (planUi.failedAt && Date.now() - planUi.failedAt < 60e3) return;
   planUi.loading = true;
-  api('/plan/draft', { method: 'POST', body: {} })
-    .then((r) => { planUi.draft = r.draft; planUi.stamp = st; planUi.alt = {}; planUi.failedAt = 0; window.dispatchEvent(new Event('rb:render')); })
+  const id = trip().id;
+  draftFor()
+    .then((r) => { if (trip().id !== id) return; planUi.draft = r; planUi.stamp = st; planUi.alt = {}; planUi.failedAt = 0; window.dispatchEvent(new Event('rb:render')); })
     .catch(() => { planUi.failedAt = Date.now(); })
     .finally(() => { planUi.loading = false; });
 }

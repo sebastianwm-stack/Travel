@@ -2,7 +2,7 @@
 import { esc, linkify, ICON, avatar, openSheet, closeSheet, toast, fmtChip, fmtShort, ago } from './ui.js';
 import { api, fileUrl } from './api.js';
 import { S, mutate, place, heartsOf, iHeart, commentsOf, member, me, trip, refresh, SLOTS, SLOT_LABEL, slotOf, localPlace, localHeart, matchPlaces, steps, myVote, isLater, standFor, phase } from './state.js';
-import { planUi } from './plan.js';
+import { planUi, draftFor } from './plan.js';
 import { parseVote, LATER } from './votes.js';
 import { reasonFor } from './timing.js';
 import { castVote, standBox, standTag } from './vote.js';
@@ -375,7 +375,7 @@ export async function openSuggest(mode) {
   current = null;
   const old = S.data.places.filter(movable);
   let draft;
-  const load = async (m) => (await api('/plan/draft', { method: 'POST', body: m === 'neu' ? { replan: true } : {} })).draft;
+  const load = (m) => draftFor({ replan: m === 'neu' });
   const count = (x) => Object.values(x).reduce((n, s) => n + Object.keys(s).length, 0);
   let kind = mode === 'neu' ? 'neu' : 'luecken';
   try {

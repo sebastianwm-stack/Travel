@@ -35,7 +35,7 @@ server/worker.js      Einstieg: /api/* → api.js, sonst Dateien aus public/
 server/api.js         Schnittstelle, Einladungen, persönliche Schlüssel (gespeichert ist nur der Hash)
 server/schema.js      Datenbankschema; der Worker legt es beim ersten Aufruf selbst an
 server/maps.js        Abgleich mit geteilten Google-Maps-Listen
-server/plan.js        Tagesvorschlag (Entfernungen, Herzen)
+public/js/planner.js  Vorplanung der Reise (läuft auf dem Handy)
 server/ai.js          Reisebegleiter
 server/briefing.js    Abendbriefing per Cron
 server/push.js        Web Push (VAPID + Verschlüsselung nach RFC 8291)

@@ -182,7 +182,7 @@ test('Schema lässt sich mehrfach ausführen (neue Isolates)', async () => {
 });
 
 test('Tagesgerüst: Vorschläge passen zum Abschnitt, belegte Abschnitte bleiben frei', async () => {
-  const { draftPlan } = await import('../server/plan.js');
+  const { draftPlan } = await import('../public/js/planner.js');
   const at = (i) => ({ lat: 40.72 + i * 0.001, lng: -73.99 });
   const places = [
     { id: 'cafe', cat: 'Café', title: 'Bagels', ...at(0), hearts: 2 },
@@ -203,7 +203,7 @@ test('Tagesgerüst: Vorschläge passen zum Abschnitt, belegte Abschnitte bleiben
 });
 
 test('Tagesgerüst: Abreisetag bleibt nah an der Unterkunft, Abschnitte folgen der Route', async () => {
-  const { draftPlan, km } = await import('../server/plan.js');
+  const { draftPlan, km } = await import('../public/js/planner.js');
   const home = { lat: 40.711, lng: -74.010 };
   const P = (id, cat, lat, lng, hearts = 0) => ({ id, title: id, cat, lat, lng, hearts });
   const places = [
@@ -802,7 +802,7 @@ test('Beste Zeit aus Notiz, Kurzinfo und Öffnungszeiten', async () => {
 });
 
 test('Vorplanen: Wunsch vor Rest, Markttag, frühe Orte vormittags, Entferntes fällt nicht heraus', async () => {
-  const { draftPlan } = await import('../server/plan.js');
+  const { draftPlan } = await import('../public/js/planner.js');
   const days = ['2027-05-27', '2027-05-28', '2027-05-29', '2027-05-30', '2027-05-31'];
   const near = (i, lat, lng) => ({ lat: lat + (i % 4) * 0.002, lng: lng + (i % 3) * 0.002 });
   const cats = ['Café', 'Sehen', 'Essen', 'Shopping', 'Essen', 'Sehen'];
@@ -1017,7 +1017,7 @@ test('Aufenthalt: Dauer aus Notiz und Titel, lange Ziele belegen mehrere Abschni
 });
 
 test('Vorplanen: Halbtagesausflug zuerst und vormittags, nichts Belegtes doppelt, Gegend bleibt zusammen', async () => {
-  const { draftPlan } = await import('../server/plan.js');
+  const { draftPlan } = await import('../public/js/planner.js');
   const at = (lat, lng, i) => ({ lat: lat + (i % 3) * 0.001, lng: lng + (i % 2) * 0.001 });
   const cats = ['Café', 'Sehen', 'Essen', 'Shopping', 'Essen'];
   const west = cats.map((cat, i) => ({ id: `w${i}`, title: `West ${i}`, cat, hearts: 5, ...at(51.51, -0.2, i) }));
@@ -1035,7 +1035,7 @@ test('Vorplanen: Halbtagesausflug zuerst und vormittags, nichts Belegtes doppelt
 });
 
 test('Neu ordnen: Gebuchtes und Uhrzeiten bleiben, der Rest darf umziehen; zurück zu den Ideen', async () => {
-  const { draftPlan } = await import('../server/plan.js');
+  const { draftPlan } = await import('../public/js/planner.js');
   const P = (id, cat, lng, x = {}) => ({ id, title: id, cat, hearts: 5, lat: 51.51, lng, ...x });
   const places = [
     P('show', 'Kultur', -0.13, { day: TRIP5[2], time: '11:00', booked: 1 }),

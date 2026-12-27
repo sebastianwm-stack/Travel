@@ -2,7 +2,7 @@
 // die App schickt ihn als "Authorization: Bearer …" mit. Gespeichert ist nur sein Hash.
 import { json, fail, sha256, rid, newToken, str, isDate, isTime, num, daysOf, addDays, localParts } from './util.js';
 import { validCat, guessCat } from './cats.js';
-import { draftPlan, SLOTS } from './plan.js';
+import { draftPlan, SLOTS } from '../public/js/planner.js';
 import { routerFor, ttOf } from '../public/js/transit/index.js';
 import { makeRouter } from '../public/js/transit/router.js';
 import { checkNet, withoutRoad } from '../public/js/transit/osm.js';
@@ -494,7 +494,7 @@ export async function handleApi(request, env, url, ctx) {
     return json({ ok: true });
   }
 
-  // --- Tagesgerüst und Vorschläge ---
+  // --- Tagesgerüst und Vorschläge (die App rechnet inzwischen selbst, siehe public/js/draft.js) ---
   if (path === '/plan/draft' && method === 'POST') {
     const s = await loadState(env, trip);
     const hc = new Map();

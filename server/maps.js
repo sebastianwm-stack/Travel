@@ -4,7 +4,7 @@
 // die Google Maps selbst im Browser lädt. Das kann jederzeit brechen; die Fehlermeldung sagt das
 // dann ehrlich, und Orte lassen sich weiterhin einzeln per Link hinzufügen.
 import { rid, str } from './util.js';
-import { km } from './plan.js';
+import { km } from '../public/js/planner.js';
 import { guessCat } from './cats.js';
 
 const UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
